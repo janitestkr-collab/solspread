@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "solspread",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "COINGECKO_API_TIER": "auto",
+    "SOLANA_RPC_URL": "https://solana-rpc.publicnode.com"
+  }
+}

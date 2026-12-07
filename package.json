@@ -1,0 +1,34 @@
+{
+  "name": "solspread",
+  "version": "2.0.0",
+  "description": "SolSpread v2 — Solana RWA/xStocks Arbitrage, Perp Basis Carry, TWAP Smart Slicer, Wallet Slippage Audit, Non-Custodial Mainnet Simulation & 90-180d Survivorship-Free Backtester powered by CoinGecko API and Jupiter",
+  "type": "module",
+  "main": "src/server.mjs",
+  "bin": {
+    "solspread": "src/cli.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "cli": "node src/cli.mjs",
+    "test": "node test/verify.mjs",
+    "verify": "node test/verify.mjs"
+  },
+  "keywords": [
+    "solana",
+    "coingecko",
+    "jupiter",
+    "xstocks",
+    "rwa",
+    "perpetuals",
+    "twap",
+    "blinks",
+    "solana-actions",
+    "slippage",
+    "backtester",
+    "trading"
+  ],
+  "license": "MIT"
+}

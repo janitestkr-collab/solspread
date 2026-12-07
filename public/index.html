@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SolSpread v2 — Solana RWA, Perp Carry, TWAP Slicer &amp; Survivorship Lab</title>
+  <link rel="icon" type="image/svg+xml" href="/blink-icon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Compact Institutional Topbar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
+            <rect x="2" y="2" width="24" height="24" rx="6" stroke="#10b981" stroke-width="1.6" fill="#081612" />
+            <path d="M6 19 L11 13 L15 16 L22 8" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M6 21.5 L12 18.5 L17 19.5 L22 14.5" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="2.5 2" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <div class="brand-row">
+            <span class="brand-name">SOLSPREAD</span>
+            <span class="brand-ver">v2</span>
+          </div>
+          <span class="brand-sub">Solana Execution, RWA &amp; Microstructure Terminal</span>
+        </div>
+      </div>
+
+      <div class="topbar-status">
+        <div class="status-pill status-slot" id="pill-slot" title="Live Solana Mainnet Slot">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span>Slot</span>
+          <strong class="mono" id="slot-value">Syncing…</strong>
+        </div>
+
+        <a class="topbar-cg-link" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">
+          Data powered by CoinGecko ↗
+        </a>
+
+        <button type="button" class="btn-wallet" id="btn-connect-wallet" title="Optional non-custodial Phantom or Solflare connection">
+          <span class="wallet-dot" aria-hidden="true"></span>
+          <span id="wallet-btn-label">Connect Phantom</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 4-Stage Connected Stepper Nav -->
+    <nav class="stage-bar" aria-label="SolSpread 4-Stage Workflow">
+      <div class="stage-tabs" role="tablist">
+        <button type="button" class="stage-tab active" data-stage="radar" role="tab" aria-selected="true" id="tab-radar">
+          <span class="stage-num">01</span>
+          <span class="stage-label">Alpha Radar</span>
+        </button>
+        <button type="button" class="stage-tab" data-stage="slicer" role="tab" aria-selected="false" id="tab-slicer">
+          <span class="stage-num">02</span>
+          <span class="stage-label">Cliff &amp; TWAP Slicer</span>
+        </button>
+        <button type="button" class="stage-tab" data-stage="execute" role="tab" aria-selected="false" id="tab-execute">
+          <span class="stage-num">03</span>
+          <span class="stage-label">Execute &amp; Wallet Audit</span>
+        </button>
+        <button type="button" class="stage-tab" data-stage="backtest" role="tab" aria-selected="false" id="tab-backtest">
+          <span class="stage-num">04</span>
+          <span class="stage-label">90d Survivorship Backtest</span>
+        </button>
+      </div>
+
+      <div class="stage-actions">
+        <button type="button" class="btn-subtle" id="btn-open-inspector" title="Open Provenance, Endpoints &amp; Raw Data Inspector">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+            <path d="M2.5 4h11M2.5 8h7.5M2.5 12h9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+          <span>Inspector</span>
+        </button>
+        <button type="button" class="btn-subtle" id="btn-refresh-stage" title="Refresh active view with live data">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65M13.5 2.5v2.75h-2.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>Refresh</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Non-intrusive inline toast / error banner -->
+    <div class="notice-banner hidden" id="notice-banner" role="status" aria-live="polite"></div>
+
+    <!-- ================================================================ -->
+    <!-- STAGE 01: ALPHA RADAR (DEFAULT LANDING VIEW)                     -->
+    <!-- ================================================================ -->
+    <main class="stage-panel active" id="panel-radar" role="tabpanel" aria-labelledby="tab-radar">
+      <!-- Hero Verdict Strip -->
+      <section class="hero-strip" id="radar-hero">
+        <div class="hero-left">
+          <div class="hero-eyebrow">
+            <span class="session-pill" id="rwa-session-pill">Loading US Session…</span>
+            <span class="muted-meta mono" id="rwa-session-time">—</span>
+          </div>
+          <h1 class="hero-headline" id="radar-hero-headline">
+            Scanning live Solana xStocks parity &amp; cross-venue perpetual funding carry…
+          </h1>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="hero-metric">
+            <span class="metric-label">Top RWA Net Edge</span>
+            <strong class="metric-value mono" id="hero-rwa-val">—</strong>
+            <span class="metric-sub" id="hero-rwa-sub">CoinGecko vs Jupiter</span>
+          </div>
+          <div class="hero-divider" aria-hidden="true"></div>
+          <div class="hero-metric">
+            <span class="metric-label">Top Perp Net Carry</span>
+            <strong class="metric-value mono" id="hero-perp-val">—</strong>
+            <span class="metric-sub" id="hero-perp-sub">Funding minus Spot Drag</span>
+          </div>
+        </div>
+
+        <div class="hero-cta">
+          <button type="button" class="btn-primary" id="btn-radar-handoff">
+            <span>Slice &amp; Simulate</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Clean 2-Column Core Workspace -->
+      <div class="grid-2-radar">
+        <!-- Left: Tokenized Stocks & RWA Scanner -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Tokenized Stocks &amp; RWA Scanner</h2>
+              <p class="card-sub">Backed xStocks on Solana · CoinGecko Reference vs Live Jupiter Quotes</p>
+            </div>
+            <div class="card-tools">
+              <div class="seg-group" id="rwa-notional-group" role="group" aria-label="RWA Notional">
+                <button type="button" class="seg-btn active" data-notional="1000">$1k</button>
+                <button type="button" class="seg-btn" data-notional="5000">$5k</button>
+              </div>
+              <button type="button" class="btn-icon" id="btn-csv-rwa" title="Download RWA Scanner CSV">CSV</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="fin-table" id="rwa-table">
+              <thead>
+                <tr>
+                  <th>Asset</th>
+                  <th class="num">Ref Price</th>
+                  <th class="num">Jupiter Mid</th>
+                  <th class="num">Spread / Net</th>
+                  <th class="right">Signal</th>
+                </tr>
+              </thead>
+              <tbody id="rwa-tbody">
+                <tr><td colspan="5"><div class="skel-row"></div></td></tr>
+                <tr><td colspan="5"><div class="skel-row"></div></td></tr>
+                <tr><td colspan="5"><div class="skel-row"></div></td></tr>
+                <tr><td colspan="5"><div class="skel-row"></div></td></tr>
+                <tr><td colspan="5"><div class="skel-row"></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="card-foot">
+            <span class="foot-meta mono" id="rwa-foot-meta">—</span>
+            <span class="foot-hint">Click any row to slice →</span>
+          </div>
+        </section>
+
+        <!-- Right: Perp Funding vs Solana Spot Basis Carry -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Perp Funding vs Solana Spot Basis Carry</h2>
+              <p class="card-sub">Binance · Bybit · Hyperliquid Funding minus Live Jupiter Round-Trip Slippage</p>
+            </div>
+            <div class="card-tools">
+              <button type="button" class="btn-icon" id="btn-csv-perp" title="Download Perp Basis CSV">CSV</button>
+            </div>
+          </div>
+
+          <div class="chart-legend" aria-label="Perp Carry Chart Legend">
+            <span class="leg-item"><i class="swatch swatch-sky-soft"></i>Gross Funding APR</span>
+            <span class="leg-item"><i class="swatch swatch-emerald"></i>Net Carry APR (Positive)</span>
+            <span class="leg-item"><i class="swatch swatch-rose"></i>Negative / Friction-Dragged</span>
+          </div>
+
+          <div class="chart-box chart-perp" id="perp-chart-box">
+            <div class="skel-chart"></div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="fin-table fin-table-compact" id="perp-table">
+              <thead>
+                <tr>
+                  <th>Asset</th>
+                  <th>Best Venue</th>
+                  <th class="num">Gross APR</th>
+                  <th class="num">Spot Drag</th>
+                  <th class="num">Net APR</th>
+                  <th class="num">Break-Even</th>
+                </tr>
+              </thead>
+              <tbody id="perp-tbody">
+                <tr><td colspan="6"><div class="skel-row"></div></td></tr>
+                <tr><td colspan="6"><div class="skel-row"></div></td></tr>
+                <tr><td colspan="6"><div class="skel-row"></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="card-foot">
+            <span class="foot-hint">30d delta-neutral hold · Spot RT + 10 bps perp fee amortized into Net APR &amp; Break-Even</span>
+            <span class="foot-meta mono" id="perp-foot-meta">Click row →</span>
+          </div>
+        </section>
+      </div>
+
+      <!-- Progressive Disclosure: On-Demand Long-Tail Pool Radar & CEX-DEX Matrix -->
+      <details class="disclosure-card" id="disclosure-longtail">
+        <summary class="disclosure-summary">
+          <div class="disclosure-left">
+            <span class="disclosure-title">Unified Long-Tail Pool Radar &amp; CEX-vs-Multi-DEX Matrix</span>
+            <span class="disclosure-sub">On-demand CoinGecko Onchain megafilter / trending pools &amp; catalog dispersion</span>
+          </div>
+          <span class="disclosure-pill" id="longtail-status-pill">Expand to Load</span>
+        </summary>
+        <div class="disclosure-body" id="longtail-body">
+          <div class="empty-note">Expanding fetches live long-tail Solana pool dislocations and catalog spreads.</div>
+        </div>
+      </details>
+    </main>
+
+    <!-- ================================================================ -->
+    <!-- STAGE 02: CLIFF & TWAP SLICER                                    -->
+    <!-- ================================================================ -->
+    <main class="stage-panel" id="panel-slicer" role="tabpanel" aria-labelledby="tab-slicer">
+      <!-- Compact Controls Bar -->
+      <section class="controls-bar">
+        <div class="controls-group">
+          <div class="pill-switcher" id="slicer-token-pills" role="group" aria-label="Select Solana asset">
+            <button type="button" class="tok-pill active" data-token="DRIFT">DRIFT</button>
+            <button type="button" class="tok-pill" data-token="JUP">JUP</button>
+            <button type="button" class="tok-pill" data-token="NVDAx">NVDAx</button>
+            <button type="button" class="tok-pill" data-token="TSLAx">TSLAx</button>
+            <button type="button" class="tok-pill" data-token="SOL">SOL</button>
+            <button type="button" class="tok-pill" data-token="BONK">BONK</button>
+          </div>
+
+          <form class="inline-mint-form" id="slicer-mint-form">
+            <input type="text" id="slicer-mint-input" class="input-compact mono" placeholder="Custom SPL mint…" aria-label="Custom Solana SPL mint address" spellcheck="false" />
+          </form>
+        </div>
+
+        <div class="controls-group controls-right">
+          <div class="slider-control">
+            <label for="slicer-size-range" class="ctrl-label">Order Size</label>
+            <input type="range" id="slicer-size-range" min="500" max="50000" step="500" value="5000" />
+            <strong class="mono slider-readout" id="slicer-size-readout">$5,000</strong>
+          </div>
+
+          <div class="seg-group" id="slicer-size-chips" role="group" aria-label="Quick order sizes">
+            <button type="button" class="seg-btn" data-size="1000">$1k</button>
+            <button type="button" class="seg-btn active" data-size="5000">$5k</button>
+            <button type="button" class="seg-btn" data-size="10000">$10k</button>
+            <button type="button" class="seg-btn" data-size="25000">$25k</button>
+          </div>
+
+          <div class="seg-group" id="slicer-impact-chips" role="group" aria-label="Max Impact Guardrail">
+            <button type="button" class="seg-btn" data-impact="25">25 bps</button>
+            <button type="button" class="seg-btn active" data-impact="50">50 bps</button>
+            <button type="button" class="seg-btn" data-impact="100">100 bps</button>
+          </div>
+
+          <button type="button" class="btn-accent-sm" id="btn-run-slicer">Analyze</button>
+        </div>
+      </section>
+
+      <!-- Hero Action Strip -->
+      <section class="hero-strip hero-slicer" id="slicer-hero">
+        <div class="hero-left">
+          <div class="hero-eyebrow">
+            <span class="verdict-badge" id="slicer-verdict-badge">ANALYZING…</span>
+            <span class="muted-meta mono" id="slicer-token-meta">DRIFT · $5,000 Order · 50 bps Guardrail</span>
+          </div>
+          <h2 class="hero-headline" id="slicer-headline">
+            Evaluating single-shot Jupiter liquidity &amp; optimal TWAP slice schedule…
+          </h2>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="hero-metric">
+            <span class="metric-label">Single-Shot (1×)</span>
+            <strong class="metric-value mono" id="slicer-single-val">—</strong>
+            <span class="metric-sub" id="slicer-single-sub">Full order impact</span>
+          </div>
+          <div class="hero-divider" aria-hidden="true"></div>
+          <div class="hero-metric">
+            <span class="metric-label">Optimal TWAP Plan</span>
+            <strong class="metric-value mono" id="slicer-rec-val">—</strong>
+            <span class="metric-sub" id="slicer-rec-sub">Recommended split</span>
+          </div>
+        </div>
+
+        <div class="hero-cta">
+          <button type="button" class="btn-primary" id="btn-slicer-handoff">
+            <span>Simulate $250 Slice</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2 Crisp Charts Side-by-Side -->
+      <div class="grid-2-equal">
+        <!-- Left SVG: Live Liquidity Stress Curve -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Live Liquidity Stress Curve ($250 → $100k)</h2>
+              <p class="card-sub">Log-scaled Jupiter bidirectional price impact &amp; liquidity cliff detection</p>
+            </div>
+            <div class="card-tools">
+              <span class="mini-pill mono" id="stress-max-pill">Max Viable: —</span>
+              <button type="button" class="btn-icon" id="btn-csv-stress" title="Download Stress Curve CSV">CSV</button>
+            </div>
+          </div>
+
+          <div class="chart-legend" aria-label="Liquidity Stress Curve Legend">
+            <span class="leg-item"><i class="swatch swatch-amber"></i>Buy Impact (bps)</span>
+            <span class="leg-item"><i class="swatch swatch-rose"></i>Round-Trip Cost (bps)</span>
+            <span class="leg-item"><i class="swatch swatch-rose-zone"></i>Liquidity Cliff</span>
+            <span class="leg-item" id="leg-max-viable"><i class="swatch swatch-emerald-dash"></i>Max Viable</span>
+          </div>
+
+          <div class="chart-box chart-tall" id="stress-chart-box">
+            <div class="skel-chart"></div>
+          </div>
+
+          <div class="card-foot">
+            <span class="foot-hint" id="stress-foot-left">Top-3 pool 2% depth guardrail vs live Jupiter curve</span>
+            <span class="foot-meta mono" id="stress-foot-right">—</span>
+          </div>
+        </section>
+
+        <!-- Right SVG: Single-Shot vs TWAP Slice Comparison -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Single-Shot vs TWAP Slice Comparison</h2>
+              <p class="card-sub">Per-slice impact &amp; total execution cost (impact + cumulative Solana tx fees)</p>
+            </div>
+            <div class="card-tools">
+              <button type="button" class="btn-icon" id="btn-csv-slicer" title="Download TWAP Slicer CSV">CSV</button>
+            </div>
+          </div>
+
+          <div class="chart-legend" aria-label="TWAP Comparison Legend">
+            <span class="leg-item" id="leg-twap-opt"><i class="swatch swatch-emerald" id="leg-twap-opt-swatch"></i><span id="leg-twap-opt-label">Safe Optimal Slice</span></span>
+            <span class="leg-item"><i class="swatch swatch-sky"></i>Routable Alternative</span>
+            <span class="leg-item"><i class="swatch swatch-rose-zone"></i>Liquidity Cliff</span>
+            <span class="leg-item"><i class="swatch" style="background:none;border-top:2px dashed #10b981;height:0;width:14px"></i><span id="leg-twap-guard-label">50 bps Guardrail</span></span>
+          </div>
+
+          <div class="chart-box chart-tall" id="twap-chart-box">
+            <div class="skel-chart"></div>
+          </div>
+
+          <div class="card-foot">
+            <span class="foot-hint" id="twap-foot-left">Solana tx fee $0.0025/slice included</span>
+            <span class="foot-meta mono" id="twap-foot-right">—</span>
+          </div>
+        </section>
+      </div>
+
+      <!-- Sleek 1-Line TWAP Execution Strip -->
+      <section class="twap-exec-strip" id="schedule-strip-card">
+        <div class="twap-strip-main">
+          <span class="twap-strip-label">TWAP Schedule</span>
+          <span class="twap-strip-sep" aria-hidden="true">·</span>
+          <span class="twap-strip-text mono" id="schedule-summary">Awaiting slice optimization…</span>
+        </div>
+        <span class="mini-pill mono" id="schedule-venue-pill">Route: —</span>
+      </section>
+
+      <!-- Collapsible Full Stress Ladder & Slice Table -->
+      <details class="disclosure-card" id="disclosure-ladder">
+        <summary class="disclosure-summary">
+          <div class="disclosure-left">
+            <span class="disclosure-title">Full Stress Ladder &amp; TWAP Candidate Breakdown</span>
+            <span class="disclosure-sub">Exact prices, buy/sell impacts, round-trip costs, and Jupiter AMM routes</span>
+          </div>
+          <span class="disclosure-pill">Inspect Ladder</span>
+        </summary>
+        <div class="disclosure-body" id="ladder-body">
+          <div class="empty-note">Run Stage 02 analysis to inspect exact ladder numbers.</div>
+        </div>
+      </details>
+    </main>
+
+    <!-- ================================================================ -->
+    <!-- STAGE 03: EXECUTE & WALLET AUDIT                                 -->
+    <!-- ================================================================ -->
+    <main class="stage-panel" id="panel-execute" role="tabpanel" aria-labelledby="tab-execute">
+      <!-- Compact Hero Verdict Strip -->
+      <section class="hero-strip hero-execute" id="execute-hero">
+        <div class="hero-left">
+          <div class="hero-eyebrow">
+            <span class="verdict-badge" id="exec-hero-badge">VERIFYING…</span>
+            <span class="muted-meta mono" id="exec-hero-meta">Non-custodial · 0 SOL spent</span>
+          </div>
+          <h2 class="hero-headline" id="exec-hero-headline">
+            Verifying unsigned Jupiter swap on Solana Mainnet &amp; auditing wallet execution quality…
+          </h2>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="hero-metric">
+            <span class="metric-label">Dry-Run Compute</span>
+            <strong class="metric-value mono" id="exec-hero-cu">—</strong>
+            <span class="metric-sub mono" id="exec-hero-cu-sub">Solana RPC simulate</span>
+          </div>
+          <div class="hero-divider" aria-hidden="true"></div>
+          <div class="hero-metric">
+            <span class="metric-label">Audited Wallet</span>
+            <strong class="metric-value mono" id="exec-hero-grade">—</strong>
+            <span class="metric-sub mono" id="exec-hero-slip-sub">Hidden — · TWAP Save —</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="grid-2-execute">
+        <!-- Left Card: Non-Custodial Mainnet Execution + Solana Blink -->
+        <section class="card exec-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Non-Custodial Mainnet Dry-Run &amp; Solana Blink</h2>
+              <p class="card-sub">Unsigned Jupiter v1 swap verified via Solana RPC <code class="inline-code">simulateTransaction</code></p>
+            </div>
+            <span class="mini-pill pill-emerald">0 SOL SPENT</span>
+          </div>
+
+          <!-- Execution Controls -->
+          <div class="exec-controls">
+            <label class="field-box">
+              <span class="field-label">Target Token</span>
+              <select id="sim-token" class="input-select mono">
+                <option value="JUP" selected>JUP — Jupiter</option>
+                <option value="DRIFT">DRIFT — Drift Protocol</option>
+                <option value="NVDAx">NVDAx — NVIDIA xStock</option>
+                <option value="TSLAx">TSLAx — Tesla xStock</option>
+                <option value="SPYx">SPYx — S&amp;P 500 xStock</option>
+                <option value="SOL">SOL — Solana</option>
+                <option value="BONK">BONK — Bonk</option>
+              </select>
+            </label>
+
+            <label class="field-box">
+              <span class="field-label">Safe Slice (USDC)</span>
+              <input type="number" id="sim-amount" class="input-num mono" value="250" min="5" max="250000" step="10" />
+            </label>
+
+            <label class="field-box field-sm">
+              <span class="field-label">Max Slippage</span>
+              <div class="input-with-unit">
+                <input type="number" id="sim-slippage" class="input-num mono" value="50" min="5" max="2500" step="5" />
+                <span>bps</span>
+              </div>
+            </label>
+          </div>
+
+          <div class="exec-btn-row">
+            <button type="button" class="btn-primary" id="btn-run-sim">
+              <span>Run Mainnet Dry-Run (0 SOL)</span>
+            </button>
+            <button type="button" class="btn-secondary" id="btn-sign-phantom" title="Connect Phantom or Solflare to review and sign client-side">
+              Connect &amp; Sign in Phantom
+            </button>
+          </div>
+
+          <!-- Verification Result Receipt -->
+          <div class="sim-receipt" id="sim-receipt">
+            <div class="skel-row"></div>
+            <div class="skel-row"></div>
+          </div>
+
+          <!-- Live Solana Blink Card -->
+          <div class="blink-divider">
+            <span class="blink-status-pill mono" id="blink-verify-status">Blink Action v2.1.3 · Live Unsigned Tx ✓</span>
+            <button type="button" class="btn-link blink-test-link" id="btn-verify-blink-post">Test POST</button>
+          </div>
+
+          <div class="blink-preview" id="blink-preview">
+            <div class="skel-row"></div>
+          </div>
+
+          <div class="blink-url-row">
+            <code class="blink-url mono" id="blink-url-display">https://solspread.quiet-ledger-27a12e8884b5.workers.dev/api/actions/safe-swap?token=JUP&amp;amount=250</code>
+            <button type="button" class="btn-subtle" id="btn-copy-blink">Copy</button>
+          </div>
+        </section>
+
+        <!-- Right Card: Wallet Execution Quality ("Hidden Slippage") Auditor -->
+        <section class="card audit-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Wallet Execution Quality Auditor</h2>
+              <p class="card-sub">Live Solana Mainnet RPC swap audit vs CoinGecko benchmark pricing</p>
+            </div>
+            <div class="card-tools">
+              <button type="button" class="btn-icon" id="btn-csv-audit" title="Download Wallet Audit CSV">CSV</button>
+            </div>
+          </div>
+
+          <!-- 3 Preset Mainnet Wallets -->
+          <div class="preset-wallet-pills" id="preset-wallet-pills" role="group" aria-label="Preset active Solana trader wallets">
+            <button type="button" class="wallet-pill" data-address="HYe4vSaEGqQKnDrxWDrk3o5H2gznv7qtij5G6NNG8WHd">
+              <span class="wp-name">Active xStocks + JUP</span>
+              <span class="wp-addr mono">HYe4v…8WHd</span>
+            </button>
+            <button type="button" class="wallet-pill" data-address="8StkTM9BXnsWwWcbihCL8pUn9xBePvjQfXHqTkNjuyGD">
+              <span class="wp-name">Tokenized Equity Desk</span>
+              <span class="wp-addr mono">8StkT…uyGD</span>
+            </button>
+            <button type="button" class="wallet-pill active" data-address="Hasda78TSaT9bjiPxDBvP4GpohFpP3TDTaJEcCYK5kyN">
+              <span class="wp-name">Multi-Venue DEX Router</span>
+              <span class="wp-addr mono">Hasda…5kyN</span>
+            </button>
+          </div>
+
+          <!-- Arbitrary Wallet Input -->
+          <form class="wallet-audit-form" id="wallet-audit-form">
+            <input type="text" id="wallet-address-input" class="input-compact mono" value="Hasda78TSaT9bjiPxDBvP4GpohFpP3TDTaJEcCYK5kyN" placeholder="Paste any Solana mainnet wallet address…" aria-label="Solana wallet address to audit" spellcheck="false" />
+            <button type="submit" class="btn-accent-sm" id="btn-audit-wallet">Audit Wallet</button>
+          </form>
+
+          <!-- Crisp 3-KPI Strip -->
+          <div class="audit-kpis" id="audit-kpis">
+            <div class="kpi-tile"><div class="skel-row"></div></div>
+            <div class="kpi-tile"><div class="skel-row"></div></div>
+            <div class="kpi-tile"><div class="skel-row"></div></div>
+          </div>
+
+          <!-- Recent Mainnet Swaps Table -->
+          <div class="table-wrap">
+            <table class="fin-table fin-table-compact" id="audit-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Pair</th>
+                  <th class="num">Notional</th>
+                  <th class="num">Slippage</th>
+                  <th class="num">Hidden Cost</th>
+                  <th class="right">Tx</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody">
+                <tr><td colspan="6"><div class="skel-row"></div></td></tr>
+                <tr><td colspan="6"><div class="skel-row"></div></td></tr>
+                <tr><td colspan="6"><div class="skel-row"></div></td></tr>
+                <tr><td colspan="6"><div class="skel-row"></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="card-foot">
+            <span class="foot-hint" id="audit-foot-left">Parsed from live Solana RPC getTransaction(jsonParsed)</span>
+            <button type="button" class="btn-link hidden" id="btn-audit-show-all">Show all swaps</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ================================================================ -->
+    <!-- STAGE 04: 90d SURVIVORSHIP-FREE BACKTEST                         -->
+    <!-- ================================================================ -->
+    <main class="stage-panel" id="panel-backtest" role="tabpanel" aria-labelledby="tab-backtest">
+      <!-- Compact Controls Row -->
+      <section class="controls-bar">
+        <div class="controls-group">
+          <div class="pill-switcher" id="bt-token-pills" role="group" aria-label="Backtest token">
+            <button type="button" class="tok-pill active" data-token="JUP">JUP</button>
+            <button type="button" class="tok-pill" data-token="SOL">SOL</button>
+            <button type="button" class="tok-pill" data-token="DRIFT">DRIFT</button>
+            <button type="button" class="tok-pill" data-token="BONK">BONK</button>
+            <button type="button" class="tok-pill" data-token="NVDAx">NVDAx</button>
+          </div>
+
+          <div class="seg-group" id="bt-window-pills" role="group" aria-label="Backtest Horizon">
+            <button type="button" class="seg-btn active" data-days="90">90d</button>
+            <button type="button" class="seg-btn" data-days="180">180d</button>
+            <button type="button" class="seg-btn" data-days="30">30d</button>
+            <button type="button" class="seg-btn" data-days="7">7d</button>
+          </div>
+        </div>
+
+        <div class="controls-group controls-right">
+          <div class="seg-group" id="bt-strategy-pills" role="group" aria-label="Strategy">
+            <button type="button" class="seg-btn active" data-strategy="mean-reversion">Mean-Reversion</button>
+            <button type="button" class="seg-btn" data-strategy="vol-breakout">Vol-Breakout</button>
+          </div>
+
+          <div class="seg-group" id="bt-cohort-pills" role="group" aria-label="Cohort Mode">
+            <button type="button" class="seg-btn active" data-cohort="survivorship-free">Compare Cohort</button>
+            <button type="button" class="seg-btn" data-cohort="live-only">Live-Only</button>
+          </div>
+
+          <button type="button" class="btn-subtle" id="btn-bt-params" aria-expanded="false" aria-controls="bt-advanced-drawer">Params ▾</button>
+          <button type="button" class="btn-accent-sm" id="btn-run-backtest">Run</button>
+          <button type="button" class="btn-icon" id="btn-csv-backtest" title="Download Backtest Trades CSV">CSV</button>
+        </div>
+      </section>
+
+      <!-- Collapsible Advanced Backtest Parameters (Progressive Disclosure) -->
+      <section class="adv-params hidden" id="bt-advanced-drawer">
+        <label class="adv-field">
+          <span>Capital ($)</span>
+          <input type="number" id="bt-capital" class="input-compact mono" value="10000" min="100" max="1000000" step="1000" />
+        </label>
+        <label class="adv-field">
+          <span>Lookback Bars</span>
+          <input type="number" id="bt-lookback" class="input-compact mono" placeholder="Auto" min="4" max="60" />
+        </label>
+        <label class="adv-field">
+          <span>Entry Z</span>
+          <input type="number" id="bt-entryz" class="input-compact mono" value="1.35" min="0.5" max="3.5" step="0.05" />
+        </label>
+        <label class="adv-field">
+          <span>Exit Z</span>
+          <input type="number" id="bt-exitz" class="input-compact mono" value="0" min="-1" max="2" step="0.1" />
+        </label>
+        <label class="adv-field">
+          <span>Stop Loss (bps)</span>
+          <input type="number" id="bt-stoploss" class="input-compact mono" value="350" min="50" max="2000" step="25" />
+        </label>
+        <label class="adv-field">
+          <span>DEX Fee (bps)</span>
+          <input type="number" id="bt-fee" class="input-compact mono" value="25" min="0" max="200" step="5" />
+        </label>
+        <label class="adv-check">
+          <input type="checkbox" id="bt-dynamic-slippage" checked />
+          <span>Dynamic Reserve Slippage</span>
+        </label>
+      </section>
+
+      <!-- Hero Insight Banner: Survivorship Bias Illusion Gap -->
+      <section class="hero-strip hero-backtest" id="bt-hero">
+        <div class="hero-left">
+          <div class="hero-eyebrow">
+            <span class="verdict-badge badge-rose" id="bt-gap-badge">SURVIVORSHIP BIAS GAP</span>
+          </div>
+          <h2 class="hero-headline" id="bt-headline">
+            Loading 90-day real CoinGecko Onchain OHLCV across live &amp; depleted Solana pools…
+          </h2>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="hero-metric">
+            <span class="metric-label">Live-Only Return</span>
+            <strong class="metric-value mono" id="bt-live-ret">—</strong>
+            <span class="metric-sub mono" id="bt-live-sub">IS — · OOS —</span>
+          </div>
+          <div class="hero-divider" aria-hidden="true"></div>
+          <div class="hero-metric">
+            <span class="metric-label">Survivorship-Free Cohort</span>
+            <strong class="metric-value mono" id="bt-cohort-ret">—</strong>
+            <span class="metric-sub mono" id="bt-cohort-sub">4 Real Pools · Max DD —</span>
+          </div>
+          <div class="hero-divider" aria-hidden="true"></div>
+          <div class="hero-metric">
+            <span class="metric-label">Survivorship Bias Gap</span>
+            <strong class="metric-value mono text-rose" id="bt-gap-val">—</strong>
+            <span class="metric-sub mono" id="bt-oos-sub">Live vs Cohort · Dynamic Slippage</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Dual-Line SVG Equity Curve + Underwater Drawdown -->
+      <section class="card bt-chart-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Equity Curve &amp; 70/30 Walk-Forward Validation</h2>
+            <p class="card-sub" id="bt-chart-sub">Zero look-ahead next-bar open fills on real CoinGecko Onchain OHLCV candles</p>
+          </div>
+          <span class="mini-pill mono" id="bt-range-pill">—</span>
+        </div>
+
+        <!-- HTML Legend Strictly ABOVE SVG Plot Area (Zero Label Collisions) -->
+        <div class="chart-legend" id="bt-chart-legend" aria-label="Equity Curve Legend">
+          <span class="leg-item"><i class="swatch swatch-emerald"></i><span id="leg-live-name">Live-Only Pool (JUP)</span></span>
+          <span class="leg-item" id="leg-cohort-wrap"><i class="swatch swatch-rose"></i><span id="leg-cohort-name">Survivorship-Free Cohort (Live + Depleted Pools)</span></span>
+          <span class="leg-item"><i class="swatch swatch-muted-dash"></i>Buy &amp; Hold Benchmark</span>
+          <span class="leg-item"><i class="swatch swatch-sky-dash"></i>70/30 Walk-Forward Split (IS | OOS)</span>
+        </div>
+
+        <div class="chart-box chart-equity" id="bt-equity-box">
+          <div class="skel-chart"></div>
+        </div>
+
+        <div class="dd-caption">
+          <span>Underwater Drawdown (%)</span>
+          <span class="mono muted-meta" id="bt-dd-meta">—</span>
+        </div>
+        <div class="chart-box chart-dd" id="bt-dd-box"></div>
+      </section>
+
+      <!-- Real Pool Provenance Table -->
+      <section class="card">
+        <div class="card-header compact-head">
+          <div>
+            <h3 class="card-title">Verified CoinGecko Onchain Cohort Provenance</h3>
+            <p class="card-sub">100% real historical daily/hourly OHLCV candles — zero synthetic decay modeling</p>
+          </div>
+          <span class="mini-pill mono" id="bt-pools-count">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="fin-table fin-table-compact" id="bt-pools-table">
+            <thead>
+              <tr>
+                <th>Pool &amp; Role</th>
+                <th>DEX</th>
+                <th>Pool Address</th>
+                <th class="num">Reserve USD</th>
+                <th>Real UTC Window</th>
+                <th class="num">Return</th>
+                <th class="num">Dyn. Slippage</th>
+              </tr>
+            </thead>
+            <tbody id="bt-pools-tbody">
+              <tr><td colspan="7"><div class="skel-row"></div></td></tr>
+              <tr><td colspan="7"><div class="skel-row"></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Progressive Disclosure: Full Paper Trade Ledger -->
+      <details class="disclosure-card" id="disclosure-trades">
+        <summary class="disclosure-summary">
+          <div class="disclosure-left">
+            <span class="disclosure-title">Paper Trade Execution Ledger</span>
+            <span class="disclosure-sub">Every next-bar open entry/exit fill with dynamic reserve slippage &amp; realized PnL</span>
+          </div>
+          <span class="disclosure-pill mono" id="bt-trades-pill">0 trades</span>
+        </summary>
+        <div class="disclosure-body" id="bt-trades-body">
+          <div class="empty-note">Run backtest to inspect paper fills.</div>
+        </div>
+      </details>
+    </main>
+
+    <!-- Minimal Institutional Footer -->
+    <footer class="app-footer">
+      <span>SolSpread v2 · Non-custodial Solana microstructure &amp; execution analytics · Not financial advice.</span>
+      <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data powered by CoinGecko ↗</a>
+    </footer>
+  </div>
+
+  <!-- Global Slide-Over Inspector Drawer (Progressive Disclosure) -->
+  <div class="drawer-backdrop hidden" id="drawer-backdrop" aria-hidden="true"></div>
+  <aside class="inspector-drawer" id="inspector-drawer" aria-hidden="true" aria-label="Provenance and Technical Data Inspector">
+    <div class="drawer-head">
+      <div>
+        <h3 class="drawer-title">Provenance &amp; Data Inspector</h3>
+        <p class="drawer-sub" id="drawer-context-label">Active stage live endpoints &amp; payload</p>
+        <div class="drawer-tier-meta mono">CoinGecko Tier: <strong id="tier-value">Connecting…</strong></div>
+      </div>
+      <button type="button" class="btn-icon" id="btn-close-drawer" aria-label="Close Inspector">✕</button>
+    </div>
+
+    <div class="drawer-tabs" role="tablist">
+      <button type="button" class="drawer-tab active" data-dtab="provenance" role="tab">Endpoints</button>
+      <button type="button" class="drawer-tab" data-dtab="txlogs" role="tab">Tx &amp; RPC Logs</button>
+      <button type="button" class="drawer-tab" data-dtab="rawjson" role="tab">Raw JSON</button>
+    </div>
+
+    <div class="drawer-body" id="drawer-body"></div>
+
+    <div class="drawer-foot">
+      <button type="button" class="btn-subtle" id="btn-drawer-copy">Copy JSON</button>
+      <button type="button" class="btn-subtle" id="btn-drawer-dl">Download JSON</button>
+    </div>
+  </aside>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
