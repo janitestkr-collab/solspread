@@ -1,0 +1,251 @@
+{
+  "project": {
+    "title": "SolSpread v2 — Solana Execution & Risk Terminal",
+    "short_title": "SolSpread v2",
+    "badge": "TRADING & FINANCIAL MARKETS · SOLANA",
+    "subtitle": "TWAP Liquidity-Cliff Slicer · Real RWA & Perp Carry · 0-SOL Mainnet Dry-Run · Survivorship-Free Backtest",
+    "tagline": "Real Numbers. Visible Risk.",
+    "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev",
+    "cta": "Data powered by CoinGecko · Live now, non-custodial, 0 SOL to verify",
+    "accent_color": "#10B981",
+    "bg_color": "#070A0F",
+    "live_capture_defaults": {
+      "viewport_width": 1632,
+      "viewport_height": 879,
+      "device_scale_factor": 1.25,
+      "pad_top": 46,
+      "pad_color": "0x070A0F"
+    }
+  },
+  "audio": {
+    "voice": "en-US-AndrewMultilingualNeural",
+    "rate": "+10%",
+    "pitch": "+0Hz",
+    "bgm_style": "ambient_tech",
+    "bgm_volume_db": -23.0,
+    "duck_threshold": 0.018,
+    "duck_ratio": 6.5,
+    "target_lufs": -14.8
+  },
+  "subtitles": {
+    "font_size": 34,
+    "margin_v": 24,
+    "max_chars_per_line": 46
+  },
+  "chapters": [
+    "Cliff Rescue",
+    "Live Edges",
+    "0-SOL Check",
+    "Wallet Audit",
+    "Bias Check",
+    "Try Live"
+  ],
+  "scenes": [
+    {
+      "type": "live_capture",
+      "chapter": "Cliff Rescue",
+      "show_chapter_bar": true,
+      "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev",
+      "zooms": [],
+      "actions": [
+        { "action": "goto", "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev", "wait_until": 0.6 },
+        { "action": "wait_for_selector", "selector": "#rwa-tbody tr[data-handoff-token]", "timeout": 22.0 },
+        { "action": "eval", "js": "document.querySelector('#tab-slicer').click()" },
+        { "action": "wait_for_selector", "selector": "#stress-chart-box svg", "timeout": 25.0 },
+        { "action": "wait_for_selector", "selector": "#twap-chart-box svg", "timeout": 25.0 },
+        { "action": "eval", "js": "new Promise(r => setTimeout(r, 600))", "await_promise": true },
+        { "action": "start_recording" },
+        { "action": "wait", "seconds": 1.65 },
+        { "action": "callout_box", "rect": [265, 438, 495, 182], "label": "LIQUIDITY CLIFF AT $5K", "color": "#F43F5E", "padding": 4, "badge_pos": "top", "hold_seconds": 5.0 },
+        { "action": "callout_box", "rect": [1356, 530, 102, 120], "label": "20×$250 TWAP", "color": "#F59E0B", "padding": 4, "badge_pos": "top", "hold_seconds": 5.3 },
+        { "action": "callout_box", "selector": "#schedule-strip-card", "label": "", "color": "#10B981", "padding": 3, "hold_seconds": 2.6 },
+        { "action": "callout_box", "selector": "#slicer-hero .hero-metrics", "label": "", "color": "#F59E0B", "padding": 4, "hold_seconds": 3.4 },
+        { "action": "callout_box", "clear": true },
+        { "action": "wait", "seconds": 0.8 }
+      ],
+      "narration": "A single five-thousand-dollar DRIFT order hits a liquidity cliff above CoinGecko's two-percent depth. SolSpread slices it into twenty two-fifty tranches, restoring a live executable route for just five cents in Solana gas, while honestly flagging the remaining slippage right above your guardrail.",
+      "narration_lead": 0.25,
+      "narration_tail": 0.65,
+      "min_duration": 16.0,
+      "max_duration": 22.0,
+      "transition": "fade",
+      "transition_duration": 0.35,
+      "sfx": [
+        { "name": "alert", "at": 3.2, "volume_db": -18.0 },
+        { "name": "chime", "at": 10.2, "volume_db": -17.0 }
+      ]
+    },
+    {
+      "type": "live_capture",
+      "chapter": "Live Edges",
+      "show_chapter_bar": true,
+      "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev",
+      "zooms": [],
+      "actions": [
+        { "action": "goto", "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev", "wait_until": 0.6 },
+        { "action": "wait_for_selector", "selector": "#rwa-tbody tr[data-handoff-token]", "timeout": 22.0 },
+        { "action": "wait_for_selector", "selector": "#perp-chart-box svg", "timeout": 22.0 },
+        { "action": "eval", "js": "new Promise(r => setTimeout(r, 600))", "await_promise": true },
+        { "action": "start_recording" },
+        { "action": "wait", "seconds": 4.4 },
+        { "action": "callout_box", "selector": "#rwa-table", "label": "LIVE SPYx SPREAD", "color": "#10B981", "padding": 6, "badge_pos": "bottom", "hold_seconds": 5.5 },
+        { "action": "callout_box", "clear": true },
+        { "action": "click", "selector": "#rwa-notional-group button[data-notional='5000']", "move_duration": 0.2, "ripple_color": "#10B981", "wait_after": 2.4 },
+        { "action": "callout_box", "selector": "#perp-chart-box", "label": "", "color": "#38BDF8", "padding": 4, "hold_seconds": 3.8 },
+        { "action": "callout_box", "rect": [935, 434, 528, 98], "label": "NET CARRY TRAPS", "color": "#F43F5E", "padding": 4, "badge_pos": "top", "hold_seconds": 4.5 },
+        { "action": "callout_box", "clear": true },
+        { "action": "wait", "seconds": 0.8 }
+      ],
+      "narration": "Before you trade, you need to know if an edge survives real slippage. On Stage One, CoinGecko reference prices meet live Jupiter quotes for tokenized stocks like SPYx at one thousand and five thousand dollars. On the right, perpetual funding looks attractive on paper, until we deduct real Solana spot slippage and expose traps like DRIFT in red.",
+      "narration_lead": 0.25,
+      "narration_tail": 0.65,
+      "min_duration": 19.0,
+      "max_duration": 25.0,
+      "transition": "fade",
+      "transition_duration": 0.35,
+      "sfx": [
+        { "name": "click", "at": 11.4, "volume_db": -16.5 },
+        { "name": "alert", "at": 19.8, "volume_db": -18.5 }
+      ]
+    },
+    {
+      "type": "live_capture",
+      "chapter": "0-SOL Check",
+      "show_chapter_bar": true,
+      "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev",
+      "zooms": [],
+      "actions": [
+        { "action": "goto", "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev", "wait_until": 0.6 },
+        { "action": "wait_for_selector", "selector": "#rwa-tbody tr[data-handoff-token]", "timeout": 20.0 },
+        { "action": "eval", "js": "document.querySelector('#tab-execute').click()" },
+        { "action": "wait_for_selector", "selector": "#sim-receipt .receipt-grid", "timeout": 22.0 },
+        { "action": "wait_for_selector", "selector": "#blink-preview .blink-title", "timeout": 22.0 },
+        { "action": "wait_for_selector", "selector": "#audit-kpis .grade-badge", "timeout": 22.0 },
+        { "action": "eval", "js": "new Promise(r => setTimeout(r, 600))", "await_promise": true },
+        { "action": "start_recording" },
+        { "action": "wait", "seconds": 1.65 },
+        { "action": "callout_box", "selector": ".exec-card", "label": "0-SOL MAINNET DRY-RUN", "color": "#10B981", "padding": 4, "badge_pos": "bottom", "hold_seconds": 7.0 },
+        { "action": "callout_box", "selector": "#sim-receipt", "label": "", "color": "#38BDF8", "padding": 4, "hold_seconds": 3.0 },
+        { "action": "callout_box", "clear": true },
+        { "action": "click", "selector": "#btn-verify-blink-post", "move_duration": 0.2, "ripple_color": "#10B981", "wait_after": 0.25 },
+        { "action": "wait_for_selector", "selector": "#blink-verify-status.is-verified", "timeout": 12.0 },
+        { "action": "wait", "seconds": 0.25 },
+        { "action": "callout_box", "rect": [152, 566, 616, 186], "label": "UNSIGNED BLINK TX ✓", "color": "#10B981", "padding": 4, "badge_pos": "bottom", "hold_seconds": 7.2 },
+        { "action": "callout_box", "clear": true },
+        { "action": "wait", "seconds": 1.0 }
+      ],
+      "narration": "Never sign blind. Stage Three runs a real Solana Mainnet dry-run on an unsigned Jupiter swap, costing zero SOL. You see live compute units and exact price impact up front. Hit Test POST, and our Solana Blink returns a real signable swap transaction, strictly non-custodial, with zero private keys.",
+      "narration_lead": 0.25,
+      "narration_tail": 0.65,
+      "min_duration": 19.0,
+      "max_duration": 25.0,
+      "transition": "fade",
+      "transition_duration": 0.35,
+      "sfx": [
+        { "name": "click", "at": 13.3, "volume_db": -16.5 },
+        { "name": "chime", "at": 14.3, "volume_db": -17.0 }
+      ]
+    },
+    {
+      "type": "live_capture",
+      "chapter": "Wallet Audit",
+      "show_chapter_bar": true,
+      "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev",
+      "zooms": [],
+      "actions": [
+        { "action": "goto", "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev", "wait_until": 0.6 },
+        { "action": "wait_for_selector", "selector": "#rwa-tbody tr[data-handoff-token]", "timeout": 20.0 },
+        { "action": "eval", "js": "document.querySelector('#tab-execute').click()" },
+        { "action": "wait_for_selector", "selector": "#sim-receipt .receipt-grid", "timeout": 22.0 },
+        { "action": "wait_for_selector", "selector": "#audit-kpis .grade-badge", "timeout": 22.0 },
+        { "action": "eval", "js": "new Promise(r => setTimeout(r, 600))", "await_promise": true },
+        { "action": "start_recording" },
+        { "action": "wait", "seconds": 1.5 },
+        { "action": "click", "selector": "button.wallet-pill[data-address='8StkTM9BXnsWwWcbihCL8pUn9xBePvjQfXHqTkNjuyGD']", "move_duration": 0.2, "ripple_color": "#F59E0B", "wait_after": 0.35 },
+        { "action": "wait_for_selector", "selector": "#audit-kpis .grade-badge", "timeout": 18.0 },
+        { "action": "wait", "seconds": 0.5 },
+        { "action": "callout_box", "selector": "#audit-table", "label": "", "color": "#38BDF8", "padding": 4, "hold_seconds": 3.6 },
+        { "action": "callout_box", "selector": "#audit-kpis", "label": "", "color": "#F59E0B", "padding": 4, "hold_seconds": 5.2 },
+        { "action": "callout_box", "clear": true },
+        { "action": "wait", "seconds": 0.9 }
+      ],
+      "narration": "Want to know what slippage already cost you? Paste any Solana wallet. We read real Mainnet swaps and grade every fill against CoinGecko spot prices, showing exact hidden slippage dollars and how much TWAP would have saved.",
+      "narration_lead": 0.25,
+      "narration_tail": 0.65,
+      "min_duration": 13.0,
+      "max_duration": 18.0,
+      "transition": "fade",
+      "transition_duration": 0.35,
+      "sfx": [
+        { "name": "click", "at": 2.6, "volume_db": -16.5 }
+      ]
+    },
+    {
+      "type": "live_capture",
+      "chapter": "Bias Check",
+      "show_chapter_bar": true,
+      "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev",
+      "zooms": [],
+      "actions": [
+        { "action": "goto", "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev", "wait_until": 0.6 },
+        { "action": "wait_for_selector", "selector": "#rwa-tbody tr[data-handoff-token]", "timeout": 22.0 },
+        { "action": "eval", "js": "document.querySelector('#tab-backtest').click()" },
+        { "action": "wait_for_selector", "selector": "#bt-equity-box svg", "timeout": 50.0 },
+        { "action": "eval", "js": "new Promise(r => setTimeout(r, 500))", "await_promise": true },
+        { "action": "eval", "js": "if (document.querySelectorAll('#bt-pools-tbody tr').length < 2) { document.querySelector('#bt-equity-box').innerHTML = '<div class=\"skel-chart\"></div>'; setTimeout(() => document.querySelector('#btn-run-backtest')?.click(), 4500); }" },
+        { "action": "wait_for_selector", "selector": "#bt-equity-box svg", "timeout": 50.0 },
+        { "action": "eval", "js": "new Promise(r => setTimeout(r, 400))", "await_promise": true },
+        { "action": "eval", "js": "document.querySelector(\"#bt-cohort-pills button[data-cohort='live-only']\").click()" },
+        { "action": "wait_for_selector", "selector": "#bt-gap-badge.badge-emerald", "timeout": 20.0 },
+        { "action": "wait_for_selector", "selector": "#bt-equity-box svg", "timeout": 20.0 },
+        { "action": "eval", "js": "new Promise(r => setTimeout(r, 700))", "await_promise": true },
+        { "action": "start_recording" },
+        { "action": "wait", "seconds": 4.4 },
+        { "action": "callout_box", "selector": "#bt-equity-box", "label": "", "color": "#10B981", "padding": 4, "hold_seconds": 3.5 },
+        { "action": "callout_box", "clear": true },
+        { "action": "wait", "seconds": 4.0 },
+        { "action": "click", "selector": "#bt-cohort-pills button[data-cohort='survivorship-free']", "move_duration": 0.2, "ripple_color": "#F43F5E", "wait_after": 0.15 },
+        { "action": "wait_for_selector", "selector": "#bt-gap-badge.badge-rose", "timeout": 15.0 },
+        { "action": "wait_for_selector", "selector": "#bt-equity-box svg", "timeout": 15.0 },
+        { "action": "wait", "seconds": 1.3 },
+        { "action": "callout_box", "selector": "#bt-hero .hero-metrics", "label": "", "color": "#F43F5E", "padding": 4, "hold_seconds": 4.2 },
+        { "action": "callout_box", "clear": true },
+        { "action": "wait", "seconds": 1.0 }
+      ],
+      "narration": "Finally, the biggest lie in crypto backtesting: survivorship bias. A live-only Solana backtest looks calm and steady. Add real depleted Solana pools, SBR, PORT, and STEP, from CoinGecko Onchain, and the equity curve collapses. Real numbers, visible risk, zero cherry-picking.",
+      "narration_lead": 0.25,
+      "narration_tail": 0.65,
+      "min_duration": 18.0,
+      "max_duration": 24.0,
+      "transition": "fade",
+      "transition_duration": 0.35,
+      "sfx": [
+        { "name": "click", "at": 13.0, "volume_db": -16.5 },
+        { "name": "alert", "at": 13.8, "volume_db": -17.5 }
+      ]
+    },
+    {
+      "type": "closing_card",
+      "chapter": "Try Live",
+      "show_chapter_bar": false,
+      "accent_color": "#10B981",
+      "bg_color": "#070A0F",
+      "title": "SOLSPREAD v2",
+      "headline": "Real Numbers. Visible Risk.",
+      "highlights": [
+        "TWAP Cliff Slicer · 0-SOL Mainnet Dry-Run",
+        "Wallet Slippage Audit · Survivorship-Free Backtest"
+      ],
+      "url": "https://solspread.quiet-ledger-27a12e8884b5.workers.dev",
+      "cta": "Data powered by CoinGecko · Live now on Solana",
+      "narration": "SolSpread v2 is live right now at zero cost, powered by CoinGecko. Open the link and test your next Solana trade.",
+      "narration_lead": 0.25,
+      "narration_tail": 0.85,
+      "min_duration": 8.0,
+      "transition": "none",
+      "sfx": [
+        { "name": "chime", "at": 0.4, "volume_db": -16.5 }
+      ]
+    }
+  ]
+}
