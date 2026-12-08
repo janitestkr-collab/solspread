@@ -3,8 +3,56 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SolSpread v2 — Solana RWA, Perp Carry, TWAP Slicer &amp; Survivorship Lab</title>
+  <title>SolSpread v2: Solana RWA, Perp Carry, TWAP Slicer &amp; Survivorship Lab</title>
+  <meta name="description" content="Non-custodial Solana quantitative execution terminal for xStocks parity, perpetual funding carry, TWAP order slicing, wallet slippage audits, and survivorship-free backtesting." />
   <link rel="icon" type="image/svg+xml" href="/blink-icon.svg" />
+  <style>
+    /* Hallmark · scope: app · anti-slop interaction & overflow floor */
+    :root {
+      --hl-focus-ring: #38bdf8;
+      --hl-emerald-guard: #10b981;
+    }
+    html,
+    body {
+      overflow-x: clip;
+    }
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--hl-focus-ring);
+      outline-offset: 2px;
+    }
+    button:active:not(:disabled),
+    a:active {
+      transform: translateY(1px);
+    }
+    button:disabled,
+    input:disabled,
+    select:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .stage-tab,
+    .btn-primary,
+    .btn-secondary,
+    .wallet-pill {
+      white-space: nowrap;
+    }
+    .swatch-emerald-guard {
+      background: none;
+      border-top: 2px dashed var(--hl-emerald-guard);
+      height: 0;
+      width: 16px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      button:active:not(:disabled),
+      a:active {
+        transform: none;
+      }
+    }
+  </style>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -93,25 +141,25 @@
       <!-- Hero Verdict Strip -->
       <section class="hero-strip" id="radar-hero">
         <div class="hero-left">
-          <div class="hero-eyebrow">
-            <span class="session-pill" id="rwa-session-pill">Loading US Session…</span>
-            <span class="muted-meta mono" id="rwa-session-time">—</span>
-          </div>
           <h1 class="hero-headline" id="radar-hero-headline">
             Scanning live Solana xStocks parity &amp; cross-venue perpetual funding carry…
           </h1>
+          <div class="hero-status-bar">
+            <span class="session-pill" id="rwa-session-pill">Loading US Session…</span>
+            <span class="muted-meta mono" id="rwa-session-time">-</span>
+          </div>
         </div>
 
         <div class="hero-metrics">
           <div class="hero-metric">
             <span class="metric-label">Top RWA Net Edge</span>
-            <strong class="metric-value mono" id="hero-rwa-val">—</strong>
+            <strong class="metric-value mono" id="hero-rwa-val">-</strong>
             <span class="metric-sub" id="hero-rwa-sub">CoinGecko vs Jupiter</span>
           </div>
           <div class="hero-divider" aria-hidden="true"></div>
           <div class="hero-metric">
             <span class="metric-label">Top Perp Net Carry</span>
-            <strong class="metric-value mono" id="hero-perp-val">—</strong>
+            <strong class="metric-value mono" id="hero-perp-val">-</strong>
             <span class="metric-sub" id="hero-perp-sub">Funding minus Spot Drag</span>
           </div>
         </div>
@@ -119,7 +167,6 @@
         <div class="hero-cta">
           <button type="button" class="btn-primary" id="btn-radar-handoff">
             <span>Slice &amp; Simulate</span>
-            <span aria-hidden="true">→</span>
           </button>
         </div>
       </section>
@@ -163,8 +210,8 @@
             </table>
           </div>
           <div class="card-foot">
-            <span class="foot-meta mono" id="rwa-foot-meta">—</span>
-            <span class="foot-hint">Click any row to slice →</span>
+            <span class="foot-meta mono" id="rwa-foot-meta">-</span>
+            <span class="foot-hint">Click any row to slice</span>
           </div>
         </section>
 
@@ -173,7 +220,7 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">Perp Funding vs Solana Spot Basis Carry</h2>
-              <p class="card-sub">Binance · Bybit · Hyperliquid Funding minus Live Jupiter Round-Trip Slippage</p>
+              <p class="card-sub">Binance, Bybit &amp; Hyperliquid Funding minus Live Jupiter Round-Trip Slippage</p>
             </div>
             <div class="card-tools">
               <button type="button" class="btn-icon" id="btn-csv-perp" title="Download Perp Basis CSV">CSV</button>
@@ -279,25 +326,25 @@
       <!-- Hero Action Strip -->
       <section class="hero-strip hero-slicer" id="slicer-hero">
         <div class="hero-left">
-          <div class="hero-eyebrow">
-            <span class="verdict-badge" id="slicer-verdict-badge">ANALYZING…</span>
-            <span class="muted-meta mono" id="slicer-token-meta">DRIFT · $5,000 Order · 50 bps Guardrail</span>
-          </div>
           <h2 class="hero-headline" id="slicer-headline">
             Evaluating single-shot Jupiter liquidity &amp; optimal TWAP slice schedule…
           </h2>
+          <div class="hero-status-bar">
+            <span class="verdict-badge" id="slicer-verdict-badge">ANALYZING…</span>
+            <span class="muted-meta mono" id="slicer-token-meta">DRIFT, $5,000 Order (50 bps Guardrail)</span>
+          </div>
         </div>
 
         <div class="hero-metrics">
           <div class="hero-metric">
             <span class="metric-label">Single-Shot (1×)</span>
-            <strong class="metric-value mono" id="slicer-single-val">—</strong>
+            <strong class="metric-value mono" id="slicer-single-val">-</strong>
             <span class="metric-sub" id="slicer-single-sub">Full order impact</span>
           </div>
           <div class="hero-divider" aria-hidden="true"></div>
           <div class="hero-metric">
             <span class="metric-label">Optimal TWAP Plan</span>
-            <strong class="metric-value mono" id="slicer-rec-val">—</strong>
+            <strong class="metric-value mono" id="slicer-rec-val">-</strong>
             <span class="metric-sub" id="slicer-rec-sub">Recommended split</span>
           </div>
         </div>
@@ -305,7 +352,6 @@
         <div class="hero-cta">
           <button type="button" class="btn-primary" id="btn-slicer-handoff">
             <span>Simulate $250 Slice</span>
-            <span aria-hidden="true">→</span>
           </button>
         </div>
       </section>
@@ -320,7 +366,7 @@
               <p class="card-sub">Log-scaled Jupiter bidirectional price impact &amp; liquidity cliff detection</p>
             </div>
             <div class="card-tools">
-              <span class="mini-pill mono" id="stress-max-pill">Max Viable: —</span>
+              <span class="mini-pill mono" id="stress-max-pill">Max Viable: -</span>
               <button type="button" class="btn-icon" id="btn-csv-stress" title="Download Stress Curve CSV">CSV</button>
             </div>
           </div>
@@ -338,7 +384,7 @@
 
           <div class="card-foot">
             <span class="foot-hint" id="stress-foot-left">Top-3 pool 2% depth guardrail vs live Jupiter curve</span>
-            <span class="foot-meta mono" id="stress-foot-right">—</span>
+            <span class="foot-meta mono" id="stress-foot-right">-</span>
           </div>
         </section>
 
@@ -358,7 +404,7 @@
             <span class="leg-item" id="leg-twap-opt"><i class="swatch swatch-emerald" id="leg-twap-opt-swatch"></i><span id="leg-twap-opt-label">Safe Optimal Slice</span></span>
             <span class="leg-item"><i class="swatch swatch-sky"></i>Routable Alternative</span>
             <span class="leg-item"><i class="swatch swatch-rose-zone"></i>Liquidity Cliff</span>
-            <span class="leg-item"><i class="swatch" style="background:none;border-top:2px dashed #10b981;height:0;width:14px"></i><span id="leg-twap-guard-label">50 bps Guardrail</span></span>
+            <span class="leg-item"><i class="swatch swatch-emerald-guard"></i><span id="leg-twap-guard-label">50 bps Guardrail</span></span>
           </div>
 
           <div class="chart-box chart-tall" id="twap-chart-box">
@@ -367,7 +413,7 @@
 
           <div class="card-foot">
             <span class="foot-hint" id="twap-foot-left">Solana tx fee $0.0025/slice included</span>
-            <span class="foot-meta mono" id="twap-foot-right">—</span>
+            <span class="foot-meta mono" id="twap-foot-right">-</span>
           </div>
         </section>
       </div>
@@ -379,7 +425,7 @@
           <span class="twap-strip-sep" aria-hidden="true">·</span>
           <span class="twap-strip-text mono" id="schedule-summary">Awaiting slice optimization…</span>
         </div>
-        <span class="mini-pill mono" id="schedule-venue-pill">Route: —</span>
+        <span class="mini-pill mono" id="schedule-venue-pill">Route: -</span>
       </section>
 
       <!-- Collapsible Full Stress Ladder & Slice Table -->
@@ -404,26 +450,26 @@
       <!-- Compact Hero Verdict Strip -->
       <section class="hero-strip hero-execute" id="execute-hero">
         <div class="hero-left">
-          <div class="hero-eyebrow">
-            <span class="verdict-badge" id="exec-hero-badge">VERIFYING…</span>
-            <span class="muted-meta mono" id="exec-hero-meta">Non-custodial · 0 SOL spent</span>
-          </div>
           <h2 class="hero-headline" id="exec-hero-headline">
             Verifying unsigned Jupiter swap on Solana Mainnet &amp; auditing wallet execution quality…
           </h2>
+          <div class="hero-status-bar">
+            <span class="verdict-badge" id="exec-hero-badge">VERIFYING…</span>
+            <span class="muted-meta mono" id="exec-hero-meta">Non-custodial · 0 SOL spent</span>
+          </div>
         </div>
 
         <div class="hero-metrics">
           <div class="hero-metric">
             <span class="metric-label">Dry-Run Compute</span>
-            <strong class="metric-value mono" id="exec-hero-cu">—</strong>
+            <strong class="metric-value mono" id="exec-hero-cu">-</strong>
             <span class="metric-sub mono" id="exec-hero-cu-sub">Solana RPC simulate</span>
           </div>
           <div class="hero-divider" aria-hidden="true"></div>
           <div class="hero-metric">
             <span class="metric-label">Audited Wallet</span>
-            <strong class="metric-value mono" id="exec-hero-grade">—</strong>
-            <span class="metric-sub mono" id="exec-hero-slip-sub">Hidden — · TWAP Save —</span>
+            <strong class="metric-value mono" id="exec-hero-grade">-</strong>
+            <span class="metric-sub mono" id="exec-hero-slip-sub">Hidden - · TWAP Save -</span>
           </div>
         </div>
       </section>
@@ -444,13 +490,13 @@
             <label class="field-box">
               <span class="field-label">Target Token</span>
               <select id="sim-token" class="input-select mono">
-                <option value="JUP" selected>JUP — Jupiter</option>
-                <option value="DRIFT">DRIFT — Drift Protocol</option>
-                <option value="NVDAx">NVDAx — NVIDIA xStock</option>
-                <option value="TSLAx">TSLAx — Tesla xStock</option>
-                <option value="SPYx">SPYx — S&amp;P 500 xStock</option>
-                <option value="SOL">SOL — Solana</option>
-                <option value="BONK">BONK — Bonk</option>
+                <option value="JUP" selected>JUP - Jupiter</option>
+                <option value="DRIFT">DRIFT - Drift Protocol</option>
+                <option value="NVDAx">NVDAx - NVIDIA xStock</option>
+                <option value="TSLAx">TSLAx - Tesla xStock</option>
+                <option value="SPYx">SPYx - S&amp;P 500 xStock</option>
+                <option value="SOL">SOL - Solana</option>
+                <option value="BONK">BONK - Bonk</option>
               </select>
             </label>
 
@@ -645,30 +691,30 @@
       <!-- Hero Insight Banner: Survivorship Bias Illusion Gap -->
       <section class="hero-strip hero-backtest" id="bt-hero">
         <div class="hero-left">
-          <div class="hero-eyebrow">
-            <span class="verdict-badge badge-rose" id="bt-gap-badge">SURVIVORSHIP BIAS GAP</span>
-          </div>
           <h2 class="hero-headline" id="bt-headline">
             Loading 90-day real CoinGecko Onchain OHLCV across live &amp; depleted Solana pools…
           </h2>
+          <div class="hero-status-bar">
+            <span class="verdict-badge badge-rose" id="bt-gap-badge">SURVIVORSHIP BIAS GAP</span>
+          </div>
         </div>
 
         <div class="hero-metrics">
           <div class="hero-metric">
             <span class="metric-label">Live-Only Return</span>
-            <strong class="metric-value mono" id="bt-live-ret">—</strong>
-            <span class="metric-sub mono" id="bt-live-sub">IS — · OOS —</span>
+            <strong class="metric-value mono" id="bt-live-ret">-</strong>
+            <span class="metric-sub mono" id="bt-live-sub">IS - · OOS -</span>
           </div>
           <div class="hero-divider" aria-hidden="true"></div>
           <div class="hero-metric">
             <span class="metric-label">Survivorship-Free Cohort</span>
-            <strong class="metric-value mono" id="bt-cohort-ret">—</strong>
-            <span class="metric-sub mono" id="bt-cohort-sub">4 Real Pools · Max DD —</span>
+            <strong class="metric-value mono" id="bt-cohort-ret">-</strong>
+            <span class="metric-sub mono" id="bt-cohort-sub">4 Real Pools · Max DD -</span>
           </div>
           <div class="hero-divider" aria-hidden="true"></div>
           <div class="hero-metric">
             <span class="metric-label">Survivorship Bias Gap</span>
-            <strong class="metric-value mono text-rose" id="bt-gap-val">—</strong>
+            <strong class="metric-value mono text-rose" id="bt-gap-val">-</strong>
             <span class="metric-sub mono" id="bt-oos-sub">Live vs Cohort · Dynamic Slippage</span>
           </div>
         </div>
@@ -681,7 +727,7 @@
             <h2 class="card-title">Equity Curve &amp; 70/30 Walk-Forward Validation</h2>
             <p class="card-sub" id="bt-chart-sub">Zero look-ahead next-bar open fills on real CoinGecko Onchain OHLCV candles</p>
           </div>
-          <span class="mini-pill mono" id="bt-range-pill">—</span>
+          <span class="mini-pill mono" id="bt-range-pill">-</span>
         </div>
 
         <!-- HTML Legend Strictly ABOVE SVG Plot Area (Zero Label Collisions) -->
@@ -698,7 +744,7 @@
 
         <div class="dd-caption">
           <span>Underwater Drawdown (%)</span>
-          <span class="mono muted-meta" id="bt-dd-meta">—</span>
+          <span class="mono muted-meta" id="bt-dd-meta">-</span>
         </div>
         <div class="chart-box chart-dd" id="bt-dd-box"></div>
       </section>
@@ -708,9 +754,9 @@
         <div class="card-header compact-head">
           <div>
             <h3 class="card-title">Verified CoinGecko Onchain Cohort Provenance</h3>
-            <p class="card-sub">100% real historical daily/hourly OHLCV candles — zero synthetic decay modeling</p>
+            <p class="card-sub">100% real historical daily/hourly OHLCV candles, zero synthetic decay modeling</p>
           </div>
-          <span class="mini-pill mono" id="bt-pools-count">—</span>
+          <span class="mini-pill mono" id="bt-pools-count">-</span>
         </div>
         <div class="table-wrap">
           <table class="fin-table fin-table-compact" id="bt-pools-table">
@@ -750,7 +796,7 @@
 
     <!-- Minimal Institutional Footer -->
     <footer class="app-footer">
-      <span>SolSpread v2 · Non-custodial Solana microstructure &amp; execution analytics · Not financial advice.</span>
+      <span>SolSpread v2: Non-custodial Solana microstructure &amp; execution analytics. Not financial advice.</span>
       <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data powered by CoinGecko ↗</a>
     </footer>
   </div>

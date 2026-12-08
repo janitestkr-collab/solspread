@@ -88,6 +88,7 @@ function jsonResponse(payload, status = 200, extraHeaders = {}) {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
+      'referrer-policy': 'strict-origin-when-cross-origin',
       ...extraHeaders
     }
   });
@@ -101,7 +102,8 @@ function csvResponse(filename, csvBody) {
       'content-type': 'text/csv; charset=utf-8',
       'content-disposition': `attachment; filename="${safeName}"`,
       'cache-control': 'no-store',
-      'x-content-type-options': 'nosniff'
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'strict-origin-when-cross-origin'
     }
   });
 }
@@ -1544,15 +1546,16 @@ export default {
       return new Response(null, { status: 204, headers: SOLANA_ACTIONS_HEADERS });
     }
 
-    // Serve bundled static assets
-    if (method === 'GET' && Object.prototype.hasOwnProperty.call(STATIC_ASSETS, pathname)) {
+    // Serve bundled static assets (GET and HEAD)
+    if ((method === 'GET' || method === 'HEAD') && Object.prototype.hasOwnProperty.call(STATIC_ASSETS, pathname)) {
       const asset = STATIC_ASSETS[pathname];
-      return new Response(asset.body, {
+      return new Response(method === 'HEAD' ? null : asset.body, {
         status: 200,
         headers: {
           'content-type': asset.contentType,
           'cache-control': 'no-cache, must-revalidate',
-          'x-content-type-options': 'nosniff'
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'strict-origin-when-cross-origin'
         }
       });
     }

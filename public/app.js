@@ -1619,7 +1619,7 @@ function renderWalletAudit(report) {
           <td class="num">${fmtDustUsd(sw.notionalUsd)}</td>
           <td class="num ${slipCls}">${slip != null ? fmtBps(slip) : '—'}</td>
           <td class="num ${(sw.hiddenSlippageUsd || 0) > 0.5 ? 'text-rose' : 'text-muted'}">${fmtDustUsd(sw.hiddenSlippageUsd ?? 0)}</td>
-          <td class="right">${sw.solscanUrl ? `<a class="tx-link" href="${esc(sw.solscanUrl)}" target="_blank" rel="noopener noreferrer">${esc(sw.signature?.slice(0, 4) || 'Tx')}↗</a>` : '—'}</td>
+          <td class="right">${typeof sw.solscanUrl === 'string' && /^https:\/\/solscan\.io\//i.test(sw.solscanUrl) ? `<a class="tx-link" href="${esc(sw.solscanUrl)}" target="_blank" rel="noopener noreferrer">${esc(sw.signature?.slice(0, 4) || 'Tx')}↗</a>` : '-'}</td>
         </tr>`;
       })
       .join('');

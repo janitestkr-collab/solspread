@@ -58,6 +58,28 @@ body {
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  overflow-x: clip;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--sky);
+  outline-offset: 2px;
+}
+
+button:active:not(:disabled),
+a:active {
+  transform: translateY(1px);
+}
+
+button:disabled,
+input:disabled,
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 body {
@@ -643,12 +665,12 @@ body {
   min-width: 0;
 }
 
-.hero-eyebrow {
+.hero-status-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-top: 6px;
 }
 
 .session-pill,
@@ -1070,6 +1092,12 @@ body {
 }
 .swatch-emerald-dash {
   background: repeating-linear-gradient(90deg, var(--emerald) 0 4px, transparent 4px 7px);
+}
+.swatch-emerald-guard {
+  background: none;
+  border-top: 2px dashed var(--emerald);
+  height: 0;
+  width: 16px;
 }
 .swatch-muted-dash {
   background: repeating-linear-gradient(90deg, #94a3b8 0 4px, transparent 4px 7px);

@@ -52,6 +52,8 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.writeHead(statusCode, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin',
     ...extraHeaders
   });
   res.end(body);
@@ -62,7 +64,9 @@ function sendCsv(res, filename, csvBody) {
   res.writeHead(200, {
     'content-type': 'text/csv; charset=utf-8',
     'content-disposition': `attachment; filename="${safeName}"`,
-    'cache-control': 'no-store'
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin'
   });
   res.end(csvBody);
 }
@@ -112,7 +116,9 @@ function serveStatic(reqPath, res) {
   const ext = path.extname(fullPath).toLowerCase();
   res.writeHead(200, {
     'content-type': MIME_TYPES[ext] || 'application/octet-stream',
-    'cache-control': 'no-cache'
+    'cache-control': 'no-cache',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin'
   });
   fs.createReadStream(fullPath).pipe(res);
 }
