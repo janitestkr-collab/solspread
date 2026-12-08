@@ -164,6 +164,71 @@ function shortAddr(addr) {
   return `${addr.slice(0, 5)}…${addr.slice(-4)}`;
 }
 
+function formatLadderStatus(status) {
+  const map = {
+    CLIFF_AVOIDED: 'Cliff Avoided',
+    LIQUIDITY_EXHAUSTED: 'Liquidity Cliff',
+    SAVES_COST: 'Saves Cost',
+    BASELINE: 'Baseline',
+    NO_SAVINGS: 'No Savings',
+    NO_BASELINE: 'Routable',
+    MEAN_REVERSION_EXIT: 'Mean Reversion',
+    VOL_BREAKOUT_EXIT: 'Vol Breakout',
+    STOP_LOSS: 'Stop Loss',
+    END_OF_WINDOW: 'End of Window'
+  };
+  if (map[status]) return map[status];
+  return String(status || '—')
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function updateScrollCueState(el, cueEl) {
+  if (!el) return;
+  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+  const hasMoreRight = maxScroll > 4 && el.scrollLeft < maxScroll - 4;
+  el.classList.toggle('has-scroll-right', hasMoreRight);
+  if (cueEl) cueEl.classList.toggle('is-visible', hasMoreRight);
+}
+
+function refreshScrollCues() {
+  document.querySelectorAll('.table-wrap').forEach((wrap) => {
+    if (!wrap.hasAttribute('tabindex')) wrap.setAttribute('tabindex', '0');
+    let cue = wrap.previousElementSibling;
+    if (!cue || !cue.classList.contains('table-scroll-cue')) {
+      cue = document.createElement('div');
+      cue.className = 'table-scroll-cue';
+      cue.setAttribute('aria-hidden', 'true');
+      const table = wrap.querySelector('table');
+      const isSpreadTable = table && (table.id === 'rwa-table' || table.id === 'perp-table');
+      cue.textContent = isSpreadTable ? 'Swipe for spread →' : 'Swipe table →';
+      wrap.parentNode?.insertBefore(cue, wrap);
+    }
+    if (!wrap.dataset.scrollCueBound) {
+      wrap.dataset.scrollCueBound = '1';
+      wrap.addEventListener('scroll', () => updateScrollCueState(wrap, cue), { passive: true });
+    }
+    updateScrollCueState(wrap, cue);
+  });
+
+  document.querySelectorAll('.chart-box').forEach((box) => {
+    let cue = box.previousElementSibling;
+    if (!cue || !cue.classList.contains('chart-scroll-cue')) {
+      cue = document.createElement('div');
+      cue.className = 'chart-scroll-cue';
+      cue.setAttribute('aria-hidden', 'true');
+      cue.textContent = 'Swipe chart →';
+      box.parentNode?.insertBefore(cue, box);
+    }
+    if (!box.dataset.scrollCueBound) {
+      box.dataset.scrollCueBound = '1';
+      box.addEventListener('scroll', () => updateScrollCueState(box, cue), { passive: true });
+    }
+    updateScrollCueState(box, cue);
+  });
+}
+
 function fmtTimeAgo(isoOrSec) {
   if (!isoOrSec) return '—';
   const ms = typeof isoOrSec === 'number' ? isoOrSec * 1000 : Date.parse(isoOrSec);
@@ -366,11 +431,20 @@ function updateSignButtonState() {
 // =========================================================================
 function setActiveStage(stageName, opts = {}) {
   state.activeStage = stageName;
+  let activeTab = null;
   document.querySelectorAll('.stage-tab').forEach((tab) => {
     const isAct = tab.dataset.stage === stageName;
     tab.classList.toggle('active', isAct);
     tab.setAttribute('aria-selected', String(isAct));
+    if (isAct) activeTab = tab;
   });
+  if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+    activeTab.scrollIntoView({
+      inline: 'center',
+      block: 'nearest',
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth'
+    });
+  }
   document.querySelectorAll('.stage-panel').forEach((panel) => {
     panel.classList.toggle('active', panel.id === `panel-${stageName}`);
   });
@@ -386,6 +460,7 @@ function setActiveStage(stageName, opts = {}) {
     loadStageBacktest();
   }
 
+  requestAnimationFrame(() => refreshScrollCues());
   if (state.drawerOpen) renderInspectorBody();
 }
 
@@ -584,7 +659,7 @@ function renderRwaCard(report) {
       return `<tr class="clickable" data-handoff-token="${esc(item.symbol)}" title="Click to analyze ${esc(item.symbol)} liquidity curve & TWAP slices">
         <td>
           <div class="asset-cell">
-            <span class="asset-sym">${esc(item.symbol)} <span class="text-muted mono" style="font-weight:500;font-size:11px">${esc(item.underlyingTicker || '')}</span></span>
+            <span class="asset-sym">${esc(item.symbol)} <span class="text-muted mono" style="font-weight:500;font-size:12px">${esc(item.underlyingTicker || '')}</span></span>
             <span class="asset-sub">${esc(item.venues || item.issuer || 'Backed xStocks')}</span>
           </div>
         </td>
@@ -608,6 +683,7 @@ function renderRwaCard(report) {
     const avgBasis = s.avgAbsPremiumBps != null ? `${Number(s.avgAbsPremiumBps).toFixed(1)} bps` : '—';
     foot.textContent = `${execCount}/${totalCount} executable · Avg |Basis| ${avgBasis} · ${report.issuerFeeBps ?? 10} bps issuer fee`;
   }
+  requestAnimationFrame(() => refreshScrollCues());
 }
 
 function renderPerpCard(report) {
@@ -646,6 +722,7 @@ function renderPerpCard(report) {
   tbody.querySelectorAll('tr[data-handoff-token]').forEach((tr) => {
     tr.addEventListener('click', () => handoffToSlicer(tr.dataset.handoffToken, 5000));
   });
+  requestAnimationFrame(() => refreshScrollCues());
 }
 
 function renderPerpSvgChart(pairs) {
@@ -679,11 +756,11 @@ function renderPerpSvgChart(pairs) {
   const clampV = (v) => Math.max(minVal, Math.min(maxVal, v));
 
   const W = 580;
-  const rowH = 26;
+  const rowH = 31;
   const padTop = 8;
-  const padBottom = 18;
-  const padLeft = 58;
-  const padRight = 84;
+  const padBottom = 22;
+  const padLeft = 64;
+  const padRight = 88;
   const plotW = W - padLeft - padRight;
   const H = padTop + rows.length * rowH + padBottom;
 
@@ -695,9 +772,9 @@ function renderPerpSvgChart(pairs) {
   svg += `<line x1="${padLeft}" y1="${padTop - 2}" x2="${padLeft}" y2="${H - padBottom}" stroke="rgba(148,163,184,0.1)" />`;
   svg += `<line x1="${zeroX.toFixed(1)}" y1="${padTop - 2}" x2="${zeroX.toFixed(1)}" y2="${H - padBottom}" stroke="rgba(148,163,184,0.34)" stroke-dasharray="3 3" />`;
   svg += `<line x1="${(W - padRight).toFixed(1)}" y1="${padTop - 2}" x2="${(W - padRight).toFixed(1)}" y2="${H - padBottom}" stroke="rgba(148,163,184,0.1)" />`;
-  svg += `<text x="${padLeft}" y="${H - 4}" text-anchor="start" fill="#64748b" font-size="9.5" font-family="var(--font-mono)">${minVal}%</text>`;
-  svg += `<text x="${zeroX.toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="var(--font-mono)">0%</text>`;
-  svg += `<text x="${(W - padRight).toFixed(1)}" y="${H - 4}" text-anchor="end" fill="#64748b" font-size="9.5" font-family="var(--font-mono)">+${maxVal}%</text>`;
+  svg += `<text x="${padLeft}" y="${H - 4}" text-anchor="start" fill="#94a3b8" font-size="12" font-family="var(--font-mono)">${minVal}%</text>`;
+  svg += `<text x="${zeroX.toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="#cbd5e1" font-size="12" font-family="var(--font-mono)">0%</text>`;
+  svg += `<text x="${(W - padRight).toFixed(1)}" y="${H - 4}" text-anchor="end" fill="#94a3b8" font-size="12" font-family="var(--font-mono)">+${maxVal}%</text>`;
 
   rows.forEach((r, i) => {
     const y = padTop + i * rowH;
@@ -710,23 +787,24 @@ function renderPerpSvgChart(pairs) {
     const isCappedNeg = !isUnroutable && r.net < minVal;
 
     // Row label
-    svg += `<text x="6" y="${(y + 16).toFixed(1)}" fill="#e2e8f0" font-size="11.5" font-weight="700" font-family="var(--font-mono)">${esc(r.symbol)}</text>`;
+    svg += `<text x="6" y="${(y + 18.5).toFixed(1)}" fill="#e2e8f0" font-size="12.5" font-weight="700" font-family="var(--font-mono)">${esc(r.symbol)}</text>`;
     // Subtle track
-    svg += `<rect x="${padLeft}" y="${y + 3}" width="${plotW}" height="17" rx="3" fill="rgba(148,163,184,0.04)" />`;
+    svg += `<rect x="${padLeft}" y="${y + 2}" width="${plotW}" height="22" rx="3" fill="rgba(148,163,184,0.04)" />`;
     // Gross APR top bar
-    svg += `<rect x="${gx.toFixed(1)}" y="${y + 4}" width="${gw.toFixed(1)}" height="5.5" rx="2" fill="rgba(56,189,248,0.52)" />`;
+    svg += `<rect x="${gx.toFixed(1)}" y="${y + 3}" width="${gw.toFixed(1)}" height="6" rx="2" fill="rgba(56,189,248,0.52)" />`;
     // Net Carry APR bottom solid bar
     if (!isUnroutable) {
-      svg += `<rect x="${nx.toFixed(1)}" y="${y + 11.5}" width="${nw.toFixed(1)}" height="7.5" rx="2" fill="${netColor}" />`;
+      svg += `<rect x="${nx.toFixed(1)}" y="${y + 10.5}" width="${nw.toFixed(1)}" height="12.5" rx="2" fill="${netColor}" />`;
     }
     if (isCappedNeg) {
-      svg += `<text x="${(padLeft + 6).toFixed(1)}" y="${(y + 18).toFixed(1)}" fill="#fff1f2" font-size="8.5" font-weight="700" font-family="var(--font-mono)">◀ capped</text>`;
+      svg += `<text x="${(padLeft + 6).toFixed(1)}" y="${(y + 20.5).toFixed(1)}" fill="#fff1f2" font-size="11.5" font-weight="700" font-family="var(--font-mono)">◀ capped</text>`;
     }
-    svg += `<text x="${W - 6}" y="${(y + 16.5).toFixed(1)}" text-anchor="end" fill="${netColor}" font-size="11" font-weight="700" font-family="var(--font-mono)">${isUnroutable ? 'CLIFF' : `${r.net > 0 ? '+' : ''}${r.net.toFixed(1)}%`}</text>`;
+    svg += `<text x="${W - 6}" y="${(y + 18.5).toFixed(1)}" text-anchor="end" fill="${netColor}" font-size="12.5" font-weight="700" font-family="var(--font-mono)">${isUnroutable ? 'CLIFF' : `${r.net > 0 ? '+' : ''}${r.net.toFixed(1)}%`}</text>`;
   });
 
   svg += '</svg>';
   box.innerHTML = svg;
+  requestAnimationFrame(() => refreshScrollCues());
 }
 
 async function loadLongTailDisclosure() {
@@ -779,6 +857,7 @@ async function loadLongTailDisclosure() {
     body.querySelectorAll('tr[data-handoff-token]').forEach((tr) => {
       tr.addEventListener('click', () => handoffToSlicer(tr.dataset.handoffToken, 2500));
     });
+    requestAnimationFrame(() => refreshScrollCues());
   } catch (err) {
     if (pill) pill.textContent = 'Retry';
     body.innerHTML = `<div class="empty-note">Long-tail radar fetch failed: ${esc(err.message)}</div>`;
@@ -942,8 +1021,8 @@ function renderTwapBarsSvg(report, meetsGuard = true) {
 
   const recSlices = report.recommended?.slices ?? null;
   const W = 600;
-  const H = 236;
-  const pad = { left: 68, right: 18, top: 38, bottom: 42 };
+  const H = 254;
+  const pad = { left: 82, right: 18, top: 44, bottom: 48 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
@@ -964,7 +1043,7 @@ function renderTwapBarsSvg(report, meetsGuard = true) {
     const y = yOf(val);
     const isTop = idx === yAxis.ticks.length - 1;
     svg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.1)" />`;
-    svg += `<text x="${pad.left - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="9.5" font-family="var(--font-mono)">${fmtBpsTick(val, isTop)}</text>`;
+    svg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="12" font-family="var(--font-mono)">${fmtBpsTick(val, isTop)}</text>`;
   });
 
   // Max impact guardrail dashed line (labeled cleanly in legend to avoid ever colliding with short bars)
@@ -985,7 +1064,7 @@ function renderTwapBarsSvg(report, meetsGuard = true) {
       const topY = pad.top + 8;
       const bh = pad.top + plotH - topY;
       svg += `<rect x="${bx.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="rgba(244,63,94,0.16)" stroke="#f43f5e" stroke-dasharray="4 3" stroke-width="1.3" />`;
-      svg += `<text x="${cx.toFixed(1)}" y="${(topY - 6).toFixed(1)}" text-anchor="middle" fill="#fda4af" font-size="9.5" font-weight="700" font-family="var(--font-mono)">CLIFF</text>`;
+      svg += `<text x="${cx.toFixed(1)}" y="${(topY - 7).toFixed(1)}" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700" font-family="var(--font-mono)">CLIFF</text>`;
     } else {
       const imp = Math.abs(c.buyImpactBps ?? 0);
       const topY = Math.min(pad.top + plotH - 6, yOf(imp));
@@ -995,25 +1074,27 @@ function renderTwapBarsSvg(report, meetsGuard = true) {
       const valFill = isRec ? (meetsGuard ? '#6ee7b7' : '#fcd34d') : '#cbd5e1';
 
       svg += `<rect x="${bx.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="${fill}" stroke="${stroke}" stroke-width="${isRec ? '1.6' : '1'}" />`;
-      svg += `<text x="${cx.toFixed(1)}" y="${(topY - 6).toFixed(1)}" text-anchor="middle" fill="${valFill}" font-size="9.5" font-weight="700" font-family="var(--font-mono)">${fmtBpsBar(imp)}</text>`;
+      svg += `<text x="${cx.toFixed(1)}" y="${(topY - 7).toFixed(1)}" text-anchor="middle" fill="${valFill}" font-size="12" font-weight="700" font-family="var(--font-mono)">${fmtBpsBar(imp)}</text>`;
       if (isRec) {
         const tagText = meetsGuard ? 'SAFE OPTIMAL' : 'BEST ROUTABLE';
         const tagColor = meetsGuard ? '#10b981' : '#f59e0b';
-        svg += `<text x="${cx.toFixed(1)}" y="${Math.max(12, topY - 19).toFixed(1)}" text-anchor="middle" fill="${tagColor}" font-size="8.5" font-weight="800" font-family="var(--font-mono)">${tagText}</text>`;
+        const tagX = Math.max(pad.left + 48, Math.min(W - pad.right - 48, cx));
+        svg += `<text x="${tagX.toFixed(1)}" y="${Math.max(14, topY - 23).toFixed(1)}" text-anchor="middle" fill="${tagColor}" font-size="11.5" font-weight="800" font-family="var(--font-mono)">${tagText}</text>`;
       }
     }
 
     const xLabelColor = isRec ? (meetsGuard ? '#6ee7b7' : '#fcd34d') : '#e2e8f0';
-    svg += `<text x="${cx.toFixed(1)}" y="${H - 21}" text-anchor="middle" fill="${xLabelColor}" font-size="11" font-weight="700" font-family="var(--font-mono)">${c.slices}×</text>`;
+    svg += `<text x="${cx.toFixed(1)}" y="${H - 25}" text-anchor="middle" fill="${xLabelColor}" font-size="12.5" font-weight="700" font-family="var(--font-mono)">${c.slices}×</text>`;
     const sliceFmt =
       c.sliceSizeUsd >= 1000
         ? `$${Number((c.sliceSizeUsd / 1000).toFixed(2))}k`
         : `$${Math.round(c.sliceSizeUsd)}`;
-    svg += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#64748b" font-size="9.5" font-family="var(--font-mono)">${sliceFmt}</text>`;
+    svg += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#94a3b8" font-size="12" font-family="var(--font-mono)">${sliceFmt}</text>`;
   });
 
   svg += '</svg>';
   box.innerHTML = svg;
+  requestAnimationFrame(() => refreshScrollCues());
 
   // Detect non-monotonic Jupiter AMM route switching across slice sizes
   let isNonMonotonic = false;
@@ -1056,8 +1137,8 @@ function renderStressCurveSvg(report) {
     : `All sizes routable · CG 2% Depth: ${fmtUsd(bounds.depthGuardrailUsd, 0)}`;
 
   const W = 600;
-  const H = 236;
-  const pad = { left: 68, right: 20, top: 30, bottom: 32 };
+  const H = 254;
+  const pad = { left: 82, right: 24, top: 36, bottom: 36 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
@@ -1086,24 +1167,29 @@ function renderStressCurveSvg(report) {
     const y = yOf(val);
     const isTop = idx === yAxis.ticks.length - 1;
     svg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.1)" />`;
-    svg += `<text x="${pad.left - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="9.5" font-family="var(--font-mono)">${fmtBpsTick(val, isTop)}</text>`;
+    svg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="12" font-family="var(--font-mono)">${fmtBpsTick(val, isTop)}</text>`;
   });
 
   // Liquidity Cliff shaded zone
+  let cliffBadgeX = null;
   if (bounds.liquidityCliffUsd != null) {
     const cx = Math.max(pad.left, Math.min(W - pad.right - 24, xOf(bounds.liquidityCliffUsd)));
     const cw = W - pad.right - cx;
     svg += `<rect x="${cx.toFixed(1)}" y="${pad.top}" width="${cw.toFixed(1)}" height="${plotH}" fill="rgba(244,63,94,0.13)" />`;
     svg += `<line x1="${cx.toFixed(1)}" y1="${pad.top}" x2="${cx.toFixed(1)}" y2="${pad.top + plotH}" stroke="#f43f5e" stroke-dasharray="4 3" stroke-width="1.3" />`;
-    const badgeX = cx + Math.min(cw / 2, cw - 42);
-    svg += `<text x="${Math.max(cx + 46, badgeX).toFixed(1)}" y="${pad.top - 8}" text-anchor="middle" fill="#fda4af" font-size="9.5" font-weight="700" font-family="var(--font-mono)">CLIFF ${fmtUsd(bounds.liquidityCliffUsd, 0)}+</text>`;
+    cliffBadgeX = Math.max(pad.left + 58, Math.min(W - pad.right - 56, cx + cw / 2));
+    svg += `<text x="${cliffBadgeX.toFixed(1)}" y="${pad.top - 10}" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700" font-family="var(--font-mono)">CLIFF ${fmtUsd(bounds.liquidityCliffUsd, 0)}+</text>`;
   }
 
   // Max Viable vertical marker (only when maxImpactBoundedUsd > 0)
   if (hasMaxViableLine) {
     const mx = xOf(recMaxUsd);
     svg += `<line x1="${mx.toFixed(1)}" y1="${pad.top}" x2="${mx.toFixed(1)}" y2="${pad.top + plotH}" stroke="#10b981" stroke-dasharray="4 3" stroke-width="1.2" />`;
-    svg += `<text x="${Math.max(pad.left + 36, mx).toFixed(1)}" y="${pad.top - 8}" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700" font-family="var(--font-mono)">MAX ${fmtUsd(recMaxUsd, 0)}</text>`;
+    let maxBadgeX = Math.max(pad.left + 48, Math.min(W - pad.right - 48, mx));
+    if (cliffBadgeX != null && Math.abs(maxBadgeX - cliffBadgeX) < 120) {
+      maxBadgeX = Math.max(pad.left + 48, cliffBadgeX - 122);
+    }
+    svg += `<text x="${maxBadgeX.toFixed(1)}" y="${pad.top - 10}" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700" font-family="var(--font-mono)">MAX ${fmtUsd(recMaxUsd, 0)}</text>`;
   }
 
   // Buy Impact polyline (amber) & Round-Trip polyline (rose)
@@ -1132,14 +1218,16 @@ function renderStressCurveSvg(report) {
 
   // Clean spaced X-axis ticks including $2.5k
   const xTicks = [250, 1000, 2500, 5000, 25000, 100000];
-  xTicks.forEach((val) => {
+  xTicks.forEach((val, idx) => {
     const x = xOf(val);
     const lbl = val >= 1000 ? `$${val % 1000 === 0 ? val / 1000 : (val / 1000).toFixed(1)}k` : `$${val}`;
-    svg += `<text x="${x.toFixed(1)}" y="${H - 9}" text-anchor="middle" fill="#64748b" font-size="9.5" font-family="var(--font-mono)">${lbl}</text>`;
+    const anchor = idx === 0 ? 'start' : idx === xTicks.length - 1 ? 'end' : 'middle';
+    svg += `<text x="${x.toFixed(1)}" y="${H - 9}" text-anchor="${anchor}" fill="#94a3b8" font-size="12" font-family="var(--font-mono)">${lbl}</text>`;
   });
 
   svg += '</svg>';
   box.innerHTML = svg;
+  requestAnimationFrame(() => refreshScrollCues());
 }
 
 function renderScheduleStrip(report) {
@@ -1194,7 +1282,7 @@ function renderLadderDisclosure() {
                 <td class="num">${c.routable ? `${Math.abs(c.buyImpactBps ?? 0).toFixed(1)} bps` : '<span class="text-rose">CLIFF</span>'}</td>
                 <td class="num">${c.roundTripCostBps != null ? `${Math.abs(c.roundTripCostBps).toFixed(1)} bps` : '—'}</td>
                 <td class="num">${c.totalExecutionCostUsd != null ? fmtUsd(c.totalExecutionCostUsd, 2) : '—'}</td>
-                <td><span class="sig-pill ${c.routable ? (c.meetsImpactTarget ? 'sig-emerald' : 'sig-amber') : 'sig-rose'}">${esc(c.savingsStatus)}</span></td>
+                <td><span class="sig-pill ${c.routable ? (c.meetsImpactTarget ? 'sig-emerald' : 'sig-amber') : 'sig-rose'}">${esc(formatLadderStatus(c.savingsStatus))}</span></td>
                 <td class="text-muted">${esc(c.buyVenues)}</td>
               </tr>`
             )
@@ -1204,6 +1292,7 @@ function renderLadderDisclosure() {
     </div>`;
   }
   body.innerHTML = html;
+  requestAnimationFrame(() => refreshScrollCues());
 }
 
 // =========================================================================
@@ -1395,7 +1484,7 @@ function renderSimulationReceipt(report) {
 
   const errInline =
     !passed && (report.safetyDetail || report.simulation?.err)
-      ? `<div class="muted-meta mono" style="margin-top:8px;color:#fda4af;font-size:11px;word-break:break-word">${esc(
+      ? `<div class="muted-meta mono" style="margin-top:8px;color:#fda4af;font-size:12px;word-break:break-word">${esc(
           report.safetyDetail ||
             (typeof report.simulation?.err === 'string'
               ? report.simulation.err
@@ -1604,7 +1693,7 @@ function renderWalletAudit(report) {
     <div class="kpi-tile">
       <span class="kpi-tile-label">Hidden Slippage</span>
       <strong class="kpi-tile-val mono ${(s.totalHiddenSlippageUsd || 0) > 1 ? 'text-rose' : 'text-amber'}">${fmtUsd(s.totalHiddenSlippageUsd ?? 0, 2)}</strong>
-      <span class="kpi-tile-sub mono">${s.swapsAnalyzed || 0} mainnet swaps</span>
+      <span class="kpi-tile-sub mono">${s.swapsAnalyzed || 0} mainnet swap${(s.swapsAnalyzed || 0) === 1 ? '' : 's'}</span>
     </div>
     <div class="kpi-tile">
       <span class="kpi-tile-label">Est. TWAP Savings</span>
@@ -1658,6 +1747,7 @@ function renderWalletAudit(report) {
     ? 'vs current CG spot (older fills include market drift)'
     : 'vs live contemporaneous CG spot';
   $('audit-foot-left').textContent = `Scanned ${s.signaturesScanned || 0} mainnet sigs · ${s.pricedSwapsCount || 0} priced ${freshNote}`;
+  requestAnimationFrame(() => refreshScrollCues());
 }
 
 // =========================================================================
@@ -1764,7 +1854,8 @@ function renderBacktest(report) {
   const cohortRetEl = $('bt-cohort-ret');
   cohortRetEl.className = `metric-value mono ${(sf.totalReturnPct ?? 0) >= 0 ? 'text-emerald' : 'text-rose'}`;
   animateNumber(cohortRetEl, Number(sf.totalReturnPct ?? 0), (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`);
-  $('bt-cohort-sub').textContent = `${cc.totalCohortPools || 1} Real Pools · Max DD -${Number(sf.maxDrawdownPct ?? 0).toFixed(1)}%`;
+  const cohortPoolCount = cc.totalCohortPools || 1;
+  $('bt-cohort-sub').textContent = `${cohortPoolCount} Real Pool${cohortPoolCount === 1 ? '' : 's'} · Max DD -${Number(sf.maxDrawdownPct ?? 0).toFixed(1)}%`;
 
   const gapEl = $('bt-gap-val');
   gapEl.className = `metric-value mono ${isCohort ? 'text-rose' : 'text-muted'}`;
@@ -1804,10 +1895,10 @@ function renderEquityAndDrawdownSvgs(report, isCohort) {
     return;
   }
 
-  // W=1280 matches desktop container width so rendered height stays ~230px (equity) + ~96px (drawdown) unclipped above fold
+  // W=1280 matches desktop container width so rendered height stays ~238px (equity) + ~104px (drawdown) unclipped above fold
   const W = 1280;
-  const H = 225;
-  const pad = { left: 62, right: 20, top: 24, bottom: 26 };
+  const H = 238;
+  const pad = { left: 76, right: 24, top: 28, bottom: 30 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
@@ -1833,7 +1924,7 @@ function renderEquityAndDrawdownSvgs(report, isCohort) {
   eqAxis.ticks.forEach((val) => {
     const y = yOf(val);
     svg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.1)" />`;
-    svg += `<text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="10.5" font-family="var(--font-mono)">${fmtDollarTick(val)}</text>`;
+    svg += `<text x="${pad.left - 10}" y="${(y + 4.5).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="13" font-family="var(--font-mono)">${fmtDollarTick(val)}</text>`;
   });
 
   // 70/30 Walk-Forward Split vertical divider — captions strictly in top margin
@@ -1843,13 +1934,13 @@ function renderEquityAndDrawdownSvgs(report, isCohort) {
     const sx = xOf(splitIdx);
     svg += `<rect x="${sx.toFixed(1)}" y="${pad.top}" width="${(W - pad.right - sx).toFixed(1)}" height="${plotH}" fill="rgba(56,189,248,0.04)" />`;
     svg += `<line x1="${sx.toFixed(1)}" y1="${pad.top}" x2="${sx.toFixed(1)}" y2="${pad.top + plotH}" stroke="#38bdf8" stroke-opacity="0.55" stroke-dasharray="4 4" stroke-width="1.2" />`;
-    svg += `<text x="${(sx - 8).toFixed(1)}" y="15" text-anchor="end" fill="#64748b" font-size="10" font-weight="600" font-family="var(--font-mono)">← IN-SAMPLE (70%)</text>`;
-    svg += `<text x="${(sx + 8).toFixed(1)}" y="15" text-anchor="start" fill="#7dd3fc" font-size="10" font-weight="600" font-family="var(--font-mono)">OUT-OF-SAMPLE (30%) →</text>`;
+    svg += `<text x="${(sx - 8).toFixed(1)}" y="18" text-anchor="end" fill="#94a3b8" font-size="12.5" font-weight="600" font-family="var(--font-mono)">← IN-SAMPLE (70%)</text>`;
+    svg += `<text x="${(sx + 8).toFixed(1)}" y="18" text-anchor="start" fill="#7dd3fc" font-size="12.5" font-weight="600" font-family="var(--font-mono)">OUT-OF-SAMPLE (30%) →</text>`;
   }
 
   // Benchmark dashed line
   const bhPath = liveCurve.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(p.benchmarkUsd).toFixed(1)}`).join(' ');
-  svg += `<path d="${bhPath}" fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 4" />`;
+  svg += `<path d="${bhPath}" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 4" />`;
 
   // Survivorship-Free Cohort line (rose)
   if (cohortCurve.length >= 2) {
@@ -1871,15 +1962,15 @@ function renderEquityAndDrawdownSvgs(report, isCohort) {
     const pt = liveCurve[idx];
     const lbl = String(pt?.iso || '').slice(5, 10);
     const anchor = k === 0 ? 'start' : k === 4 ? 'end' : 'middle';
-    svg += `<text x="${xOf(idx).toFixed(1)}" y="${H - 7}" text-anchor="${anchor}" fill="#64748b" font-size="10" font-family="var(--font-mono)">${esc(lbl)}</text>`;
+    svg += `<text x="${xOf(idx).toFixed(1)}" y="${H - 8}" text-anchor="${anchor}" fill="#94a3b8" font-size="12.5" font-family="var(--font-mono)">${esc(lbl)}</text>`;
   }
 
   svg += '</svg>';
   eqBox.innerHTML = svg;
 
   // Underwater Drawdown Strip with clean 0% / -25% / -50% / -75% ticks, gridlines & aligned date ticks
-  const Hdd = 94;
-  const ddPad = { left: 62, right: 20, top: 8, bottom: 20 };
+  const Hdd = 104;
+  const ddPad = { left: 76, right: 24, top: 10, bottom: 26 };
   const ddH = Hdd - ddPad.top - ddPad.bottom;
   const rawMaxDd = Math.max(
     15,
@@ -1901,7 +1992,7 @@ function renderEquityAndDrawdownSvgs(report, isCohort) {
     const y = yDd(val);
     const strokeAlpha = idx === 0 ? '0.18' : '0.09';
     ddSvg += `<line x1="${ddPad.left}" y1="${y.toFixed(1)}" x2="${W - ddPad.right}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,${strokeAlpha})" />`;
-    ddSvg += `<text x="${ddPad.left - 10}" y="${(y + 3.2).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="9.5" font-family="var(--font-mono)">${val === 0 ? '0%' : `-${Math.round(val)}%`}</text>`;
+    ddSvg += `<text x="${ddPad.left - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="12.5" font-family="var(--font-mono)">${val === 0 ? '0%' : `-${Math.round(val)}%`}</text>`;
   });
 
   if (hasSplit) {
@@ -1924,17 +2015,18 @@ function renderEquityAndDrawdownSvgs(report, isCohort) {
     const pt = liveCurve[idx];
     const lbl = String(pt?.iso || '').slice(5, 10);
     const anchor = k === 0 ? 'start' : k === 4 ? 'end' : 'middle';
-    ddSvg += `<text x="${xOf(idx).toFixed(1)}" y="${Hdd - 4}" text-anchor="${anchor}" fill="#64748b" font-size="9.5" font-family="var(--font-mono)">${esc(lbl)}</text>`;
+    ddSvg += `<text x="${xOf(idx).toFixed(1)}" y="${Hdd - 6}" text-anchor="${anchor}" fill="#94a3b8" font-size="12.5" font-family="var(--font-mono)">${esc(lbl)}</text>`;
   }
 
   ddSvg += '</svg>';
   ddBox.innerHTML = ddSvg;
   $('bt-dd-meta').textContent = `Sharpe ${Number(report.metrics?.sharpeRatio ?? 0).toFixed(2)} · Live Max DD: -${Number(report.metrics?.maxDrawdownPct ?? 0).toFixed(1)}%${isCohort ? ` · Cohort Max DD: -${Number(report.cohortComparison?.survivorshipFree?.metrics?.maxDrawdownPct ?? 0).toFixed(1)}%` : ''}`;
+  requestAnimationFrame(() => refreshScrollCues());
 }
 
 function renderPoolsProvenanceTable(pools) {
   const tbody = $('bt-pools-tbody');
-  $('bt-pools-count').textContent = `${pools.length} Verified Pools`;
+  $('bt-pools-count').textContent = `${pools.length} Verified Pool${pools.length === 1 ? '' : 's'}`;
   if (!pools.length) {
     tbody.innerHTML = '<tr><td colspan="7" class="text-muted">No cohort pools available.</td></tr>';
     return;
@@ -1950,21 +2042,22 @@ function renderPoolsProvenanceTable(pools) {
         <td>
           <span class="sig-pill ${isLive ? 'sig-emerald' : 'sig-rose'}" style="margin-right:6px">${isLive ? 'LIVE' : 'DEPLETED'}</span>
           <strong>${esc(p.symbol)}</strong>
-          <span class="text-muted" style="font-size:11px;margin-left:4px">${esc(p.poolName || '')}</span>
+          <span class="text-muted" style="font-size:12px;margin-left:4px">${esc(p.poolName || '')}</span>
         </td>
         <td class="text-muted">${esc(p.dexName || '—')}</td>
         <td class="mono"><a class="tx-link" href="https://www.geckoterminal.com/solana/pools/${encodeURIComponent(p.poolAddress || '')}" target="_blank" rel="noopener noreferrer">${esc(shortAddr(p.poolAddress))} ↗</a></td>
         <td class="num">${fmtUsd(p.reserveUsd, 0)}</td>
-        <td class="mono text-muted" style="font-size:11px">${esc(winStr)}</td>
+        <td class="mono text-muted" style="font-size:12px">${esc(winStr)}</td>
         <td class="num ${ret >= 0 ? 'text-emerald' : 'text-rose'}"><strong>${fmtPct(ret, true, 1)}</strong></td>
         <td class="num ${slip > 100 ? 'text-amber' : 'text-muted'}">${Number(slip).toFixed(1)} bps</td>
       </tr>`;
     })
     .join('');
+  requestAnimationFrame(() => refreshScrollCues());
 }
 
 function renderTradesDisclosure(trades) {
-  $('bt-trades-pill').textContent = `${trades.length} fills`;
+  $('bt-trades-pill').textContent = `${trades.length} fill${trades.length === 1 ? '' : 's'}`;
   const body = $('bt-trades-body');
   if (!trades.length) {
     body.innerHTML = '<div class="empty-note">Zero paper trades triggered under current parameters.</div>';
@@ -1996,13 +2089,14 @@ function renderTradesDisclosure(trades) {
               <td class="num text-muted">${Number(t.frictionRoundTripBps ?? 0).toFixed(1)} bps</td>
               <td class="num ${t.pnlUsd >= 0 ? 'text-emerald' : 'text-rose'}">${fmtUsd(t.pnlUsd, 2)}</td>
               <td class="num ${t.pnlPct >= 0 ? 'text-emerald' : 'text-rose'}">${fmtPct(t.pnlPct, true, 2)}</td>
-              <td class="mono text-muted" style="font-size:11px">${esc(t.exitReason)}</td>
+              <td class="mono text-muted" style="font-size:12px">${esc(formatLadderStatus(t.exitReason))}</td>
             </tr>`
           )
           .join('')}
       </tbody>
     </table>
   </div>`;
+  requestAnimationFrame(() => refreshScrollCues());
 }
 
 // =========================================================================
@@ -2239,6 +2333,7 @@ function bindEvents() {
   $('disclosure-ladder')?.addEventListener('toggle', (e) => {
     const pill = e.currentTarget.querySelector('.disclosure-pill');
     if (pill) pill.textContent = e.currentTarget.open ? 'Hide Ladder' : 'Inspect Ladder';
+    if (e.currentTarget.open) requestAnimationFrame(() => refreshScrollCues());
   });
 
   // Stage 3 controls
@@ -2331,10 +2426,15 @@ function bindEvents() {
     if (!trades.length) return;
     downloadCsv('solspread-backtest-trades.csv', ['entryTime', 'exitTime', 'entryPrice', 'exitPrice', 'frictionRoundTripBps', 'pnlUsd', 'pnlPct', 'exitReason'], trades);
   });
+  $('disclosure-trades')?.addEventListener('toggle', (e) => {
+    if (e.currentTarget.open) requestAnimationFrame(() => refreshScrollCues());
+  });
+  window.addEventListener('resize', () => refreshScrollCues(), { passive: true });
 }
 
 async function init() {
   bindEvents();
+  refreshScrollCues();
   await loadHealth();
   await loadStageRadar();
 }
