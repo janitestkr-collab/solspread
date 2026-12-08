@@ -49,7 +49,14 @@ const state = {
 
   // Inspector Drawer
   drawerOpen: false,
-  drawerTab: 'provenance'
+  drawerTab: 'provenance',
+
+  // Monotonic async request guards (prevent stale out-of-order race overwrites)
+  slicerReqSeq: 0,
+  simReqSeq: 0,
+  blinkReqSeq: 0,
+  auditReqSeq: 0,
+  backtestReqSeq: 0
 };
 
 const $ = (id) => document.getElementById(id);
@@ -800,6 +807,7 @@ function syncSlicerControlsUI() {
 
 async function loadStageSlicer() {
   state.slicerLoaded = true;
+  const reqSeq = ++state.slicerReqSeq;
   syncSlicerControlsUI();
 
   const qs = `token=${encodeURIComponent(state.slicerToken)}&size=${encodeURIComponent(state.slicerSizeUsd)}&maxImpactBps=${encodeURIComponent(state.slicerMaxImpactBps)}`;
@@ -813,6 +821,7 @@ async function loadStageSlicer() {
     fetchJson(`/api/slicer?${qs}&intervalSec=30`),
     fetchJson(`/api/stress-curve?${qs}`)
   ]);
+  if (reqSeq !== state.slicerReqSeq) return;
 
   if (slicerRes.status === 'fulfilled') {
     state.slicerReport = slicerRes.value;
@@ -1243,6 +1252,7 @@ async function loadStageExecute({ runSim = true, runAudit = true } = {}) {
 }
 
 async function runMainnetDryRun() {
+  const reqSeq = ++state.simReqSeq;
   const receipt = $('sim-receipt');
   const btn = $('btn-run-sim');
   if (btn) btn.disabled = true;
@@ -1263,18 +1273,22 @@ async function runMainnetDryRun() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body)
     });
+    if (reqSeq !== state.simReqSeq) return;
     state.simReport = report;
     renderSimulationReceipt(report);
     renderExecuteHero();
     updateSignButtonState();
   } catch (err) {
+    if (reqSeq !== state.simReqSeq) return;
     state.simReport = err.payload || null;
     receipt.className = 'sim-receipt state-fail';
     receipt.innerHTML = `<div class="receipt-head"><span class="verdict-badge badge-rose">SIMULATION ERROR</span></div><div class="muted-meta">${esc(err.message)}</div>`;
     renderExecuteHero();
   } finally {
-    if (btn) btn.disabled = false;
-    if (state.drawerOpen) renderInspectorBody();
+    if (reqSeq === state.simReqSeq) {
+      if (btn) btn.disabled = false;
+      if (state.drawerOpen) renderInspectorBody();
+    }
   }
 }
 
@@ -1413,6 +1427,7 @@ function renderSimulationReceipt(report) {
 }
 
 async function loadBlinkPreview() {
+  const reqSeq = ++state.blinkReqSeq;
   const box = $('blink-preview');
   const statusEl = $('blink-verify-status');
   box.innerHTML = '<div class="skel-row"></div>';
@@ -1424,6 +1439,7 @@ async function loadBlinkPreview() {
     const data = await fetchJson(
       `/api/actions/safe-swap?token=${encodeURIComponent(state.simToken)}&amount=${encodeURIComponent(state.simAmountUsd)}`
     );
+    if (reqSeq !== state.blinkReqSeq) return;
     state.blinkGetReport = data;
     const actions = (data.links?.actions || []).filter((a) => !a.parameters).slice(0, 3);
     const cleanDesc = String(data.description || '')
@@ -1434,7 +1450,7 @@ async function loadBlinkPreview() {
       .trim();
 
     box.innerHTML = `
-      <img class="blink-icon" src="/blink-icon.svg" alt="SolSpread Blink icon" />
+      <img class="blink-icon" src="/blink-icon.svg" alt="SolSpread Blink icon" width="56" height="56" />
       <div class="blink-meta">
         <div class="blink-title">${esc(data.title || `SolSpread Safe Swap: USDC → ${state.simToken}`)}</div>
         <div class="blink-desc">${esc(cleanDesc || `Shareable Solana Action for non-custodial USDC → ${state.simToken} safe slice execution.`)}</div>
@@ -1552,6 +1568,7 @@ function renderPresetWalletPills(presets) {
 }
 
 async function runWalletAudit(address) {
+  const reqSeq = ++state.auditReqSeq;
   state.auditAddress = String(address || DEFAULT_AUDIT_WALLET).trim();
   state.auditShowAll = false;
   const kpisEl = $('audit-kpis');
@@ -1561,10 +1578,12 @@ async function runWalletAudit(address) {
 
   try {
     const report = await fetchJson(`/api/wallet-audit?address=${encodeURIComponent(state.auditAddress)}&limit=12`);
+    if (reqSeq !== state.auditReqSeq) return;
     state.auditReport = report;
     renderWalletAudit(report);
     renderExecuteHero();
   } catch (err) {
+    if (reqSeq !== state.auditReqSeq) return;
     kpisEl.innerHTML = `<div class="kpi-tile" style="grid-column:span 3"><span class="text-rose">${esc(err.message)}</span></div>`;
     tbody.innerHTML = '<tr><td colspan="6" class="text-muted">Could not audit wallet. Verify base58 address and retry.</td></tr>';
   }
@@ -1661,6 +1680,7 @@ function syncBacktestControlsUI() {
 
 async function loadStageBacktest() {
   state.backtestLoaded = true;
+  const reqSeq = ++state.backtestReqSeq;
   syncBacktestControlsUI();
 
   const params = new URLSearchParams({
@@ -1683,9 +1703,11 @@ async function loadStageBacktest() {
 
   try {
     const report = await fetchJson(`/api/backtest?${params.toString()}`);
+    if (reqSeq !== state.backtestReqSeq) return;
     state.btReport = report;
     renderBacktest(report);
   } catch (err) {
+    if (reqSeq !== state.backtestReqSeq) return;
     $('bt-headline').textContent = `Backtest failed: ${err.message}`;
     $('bt-equity-box').innerHTML = `<div class="empty-note">CoinGecko Onchain OHLCV request paused (${esc(err.message)}). Wait a few seconds and click <strong>Run</strong> to retry.</div>`;
     const poolsBody = $('bt-pools-tbody');

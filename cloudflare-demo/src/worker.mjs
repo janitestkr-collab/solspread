@@ -1540,16 +1540,23 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const q = url.searchParams;
-    const method = (request.method || 'GET').toUpperCase();
+    const rawMethod = (request.method || 'GET').toUpperCase();
+    const isHead = rawMethod === 'HEAD';
+    const method = isHead ? 'GET' : rawMethod;
 
-    if (method === 'OPTIONS') {
+    const finalizeHead = (res) => {
+      if (!isHead || !res) return res;
+      return new Response(null, { status: res.status, statusText: res.statusText, headers: res.headers });
+    };
+
+    if (rawMethod === 'OPTIONS') {
       return new Response(null, { status: 204, headers: SOLANA_ACTIONS_HEADERS });
     }
 
     // Serve bundled static assets (GET and HEAD)
-    if ((method === 'GET' || method === 'HEAD') && Object.prototype.hasOwnProperty.call(STATIC_ASSETS, pathname)) {
+    if (method === 'GET' && Object.prototype.hasOwnProperty.call(STATIC_ASSETS, pathname)) {
       const asset = STATIC_ASSETS[pathname];
-      return new Response(method === 'HEAD' ? null : asset.body, {
+      return new Response(isHead ? null : asset.body, {
         status: 200,
         headers: {
           'content-type': asset.contentType,
@@ -1571,7 +1578,7 @@ export default {
 
     if (edgeCache && cacheKey) {
       const hit = await edgeCache.match(cacheKey);
-      if (hit) return hit;
+      if (hit) return finalizeHead(hit);
     }
 
     const maybeCacheAndReturn = (response, ttlSec = 45) => {
@@ -1580,9 +1587,18 @@ export default {
         cloned.headers.set('cache-control', `public, max-age=${ttlSec}`);
         const putPromise = edgeCache.put(cacheKey, cloned.clone());
         if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
-        return cloned;
+        return finalizeHead(cloned);
       }
-      return response;
+      return finalizeHead(response);
+    };
+
+    const sanitizeTokenParam = (raw, fallback) => {
+      const val = String(raw || fallback || '').trim();
+      if (!val) return fallback || '';
+      if (val.length > 64 || /[<>'"\r\n]/.test(val)) {
+        throw Object.assign(new Error('Invalid token symbol or Solana SPL mint address.'), { statusCode: 400 });
+      }
+      return val;
     };
 
     try {
@@ -1713,7 +1729,7 @@ export default {
       if (pathname === '/api/health') {
         const slot = await getSolanaSlot();
         const tier = resolveCoinGeckoTier();
-        return jsonResponse({
+        return finalizeHead(jsonResponse({
           status: 'ok',
           service: 'SolSpread',
           version: CONFIG.version,
@@ -1729,7 +1745,7 @@ export default {
           rwaCatalog: RWA_CATALOG,
           presetWallets: PRESET_WALLETS,
           attribution: CONFIG.attribution
-        });
+        }));
       }
 
       const tier = resolveCoinGeckoTier();
@@ -1827,6 +1843,9 @@ export default {
 
       if (pathname === '/api/wallet-audit') {
         const address = (q.get('address') || PRESET_WALLETS[2].address).trim();
+        if (!isValidSolanaAddress(address)) {
+          throw Object.assign(new Error('Invalid Solana wallet address.'), { statusCode: 400 });
+        }
         const limit = parseOptionalNumber(q.get('limit')) ?? 12;
         let report;
         if (tier.hasKey) {
@@ -1876,7 +1895,7 @@ export default {
       }
 
       if (pathname === '/api/stress-curve') {
-        const token = q.get('token') || 'DRIFT';
+        const token = sanitizeTokenParam(q.get('token'), 'DRIFT');
         const customSizeUsd = parseOptionalNumber(q.get('size')) ?? 5000;
         const maxImpactBps = parseOptionalNumber(q.get('maxImpactBps')) ?? 50;
         const cexFeeBps = parseOptionalNumber(q.get('cexFeeBps')) ?? CONFIG.defaultCexFeeBps;
@@ -1908,7 +1927,7 @@ export default {
       }
 
       if (pathname === '/api/backtest') {
-        const token = q.get('token') || 'JUP';
+        const token = sanitizeTokenParam(q.get('token'), 'JUP');
         const strategy = q.get('strategy') || 'mean-reversion';
         const days = parseOptionalNumber(q.get('days')) ?? 90;
         const hours = parseOptionalNumber(q.get('hours')) ?? null;
@@ -2012,16 +2031,25 @@ export default {
         return maybeCacheAndReturn(jsonResponse(computeEdgeLeaderboard({ trendingPayload, trendingCgPrices: {} }), 200), 45);
       }
 
-      return jsonResponse({ error: `Not found: ${pathname}` }, 404);
+      return finalizeHead(jsonResponse({ error: `Not found: ${pathname}` }, 404));
     } catch (err) {
-      const status = err?.httpStatus === 429 ? 503 : Number(err?.statusCode) || 500;
-      return jsonResponse(
-        {
-          error: err?.message || 'Internal Worker error',
-          attribution: CONFIG.attribution
-        },
-        status,
-        status === 503 ? { 'retry-after': '30' } : {}
+      const rawMsg = String(err?.message || 'Internal Worker error');
+      const isValidation =
+        /^(Unknown token|Invalid Solana|Invalid |Missing |Token .* not found|Malformed )/i.test(rawMsg);
+      const status =
+        err?.httpStatus === 429
+          ? 503
+          : Number(err?.statusCode) || (isValidation ? 400 : 500);
+      const safeMsg = rawMsg.length > 220 ? `${rawMsg.slice(0, 217)}...` : rawMsg;
+      return finalizeHead(
+        jsonResponse(
+          {
+            error: safeMsg,
+            attribution: CONFIG.attribution
+          },
+          status,
+          status === 503 ? { 'retry-after': '30' } : {}
+        )
       );
     }
   }
