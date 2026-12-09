@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 > **Live Web Terminal (Free Hosted Demo):** [https://solspread.quiet-ledger-27a12e8884b5.workers.dev](https://solspread.quiet-ledger-27a12e8884b5.workers.dev)  
-> **YouTube Demo (v2):** [https://youtu.be/lcFtnjFvcrQ](https://youtu.be/lcFtnjFvcrQ)  
+> **YouTube Demo (v2):** [https://youtu.be/KPdS3fl-wE8](https://youtu.be/KPdS3fl-wE8)  
 > **Solana Actions / Blink v2.1.3:** [`/actions.json`](https://solspread.quiet-ledger-27a12e8884b5.workers.dev/actions.json) · [`/api/actions/safe-swap?token=JUP&amount=250`](https://solspread.quiet-ledger-27a12e8884b5.workers.dev/api/actions/safe-swap?token=JUP&amount=250)  
 > **Track:** Superteam Earn `Long Tail: Trading & Financial Markets with Coingecko Data`  
 > **Track Judging Lens:** *"Are the numbers right, and is the risk handled?"*  
