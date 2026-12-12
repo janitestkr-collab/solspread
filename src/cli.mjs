@@ -159,7 +159,7 @@ async function main() {
       userPublicKey: flags.wallet || null
     });
     if (flags.json) return console.log(JSON.stringify(report, null, 2));
-    console.log(`\n=== SolSpread Non-Custodial Mainnet Simulation (₩0 Dry-Run): ${report.token.symbol} ===`);
+    console.log(`\n=== SolSpread Non-Custodial Mainnet Simulation (KRW 0 Dry-Run): ${report.token.symbol} ===`);
     console.log(`Verdict: ${report.safetyVerdict} | RPC Passed: ${report.simulation?.passed} | CU: ${report.simulation?.unitsConsumed ?? 'N/A'} | Slot: ${report.simulation?.slot ?? 'N/A'}`);
     console.log(`Quote: $${report.amountUsd} USDC -> ${report.outTokens ?? 'N/A'} ${report.token.symbol} (${report.quote?.priceImpactBps ?? 0} bps impact via ${report.quote?.venueSummary ?? 'Jupiter Aggregator'})`);
     console.log(`Unsigned Tx: ${report.transactionBytes} bytes (base64 VersionedTransaction ready for non-custodial wallet review)`);

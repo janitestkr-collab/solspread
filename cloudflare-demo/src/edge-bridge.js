@@ -91,11 +91,14 @@
     }
   }
 
+  const cooldowns = new Map();
   async function browserJson(url, ttlMs = 120000, isGt = false, opts = {}) {
     const hit = getCached(url, ttlMs);
     if (hit) return hit;
 
     if (inflight.has(url)) return inflight.get(url);
+    const host = new URL(url).host;
+    if (Date.now() < (cooldowns.get(host) || 0)) throw new Error('Data source cooling down');
 
     const backoffs = Array.isArray(opts.backoffs) ? opts.backoffs : [1800, 3600];
     const maxAttempts = Number(opts.maxAttempts) || backoffs.length + 1;
@@ -115,17 +118,13 @@
             nextCgAt = Math.max(now, nextCgAt) + 550;
             if (wait > 0) await sleep(wait);
           }
-          const res = await nativeFetch(url, { headers: { accept: 'application/json' } });
+          if (Date.now() < (cooldowns.get(host) || 0)) throw new Error('Data source cooling down');
+          const res = await nativeFetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(6500) });
           if (res.status === 429) {
-            lastErr = new Error(`HTTP 429 from ${new URL(url).host}`);
-            if (attempt < maxAttempts - 1) {
-              const waitMs = backoffs[Math.min(attempt, backoffs.length - 1)] || 2200;
-              if (isGt) nextGtAt = Math.max(nextGtAt, Date.now() + waitMs);
-              else nextCgAt = Math.max(nextCgAt, Date.now() + waitMs);
-              await sleep(waitMs);
-              continue;
-            }
-            throw lastErr;
+            const retry = res.headers.get('Retry-After');
+            const pause = Number(retry) * 1000 || Date.parse(retry) - Date.now() || 30000;
+            cooldowns.set(host, Date.now() + Math.max(1000, pause));
+            throw new Error('Market rate limit reached');
           }
           if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
           const data = await res.json();
@@ -133,6 +132,7 @@
           return data;
         } catch (err) {
           lastErr = err;
+          if (Date.now() < (cooldowns.get(host) || 0) || err.name === 'TimeoutError') break;
           // GeckoTerminal 429 responses omit ACAO headers, causing Chrome fetch() to throw TypeError: Failed to fetch
           if (attempt < maxAttempts - 1) {
             const waitMs = backoffs[Math.min(attempt, backoffs.length - 1)] || 2200;
@@ -160,33 +160,39 @@
     return null;
   }
 
-  function pickPrimaryPoolAddress(poolsPayload, targetMint) {
+  function pickPrimaryPool(poolsPayload, targetMint) {
     const targetId = `solana_${targetMint}`;
     const rows = Array.isArray(poolsPayload?.data) ? poolsPayload.data : [];
     const scored = rows
       .map((item) => {
         const a = item?.attributes || {};
         const baseId = item?.relationships?.base_token?.data?.id || '';
+        const quoteId = item?.relationships?.quote_token?.data?.id || '';
+        const price = Number(baseId === targetId ? a.base_token_price_usd : a.quote_token_price_usd);
         const res = Number(a.reserve_in_usd || 0);
         const vol = Number(a.volume_usd?.h24 || 0);
         return {
           address: a.address || item.id?.replace(/^solana_/, ''),
           isBase: baseId === targetId,
+          matches: (baseId === targetId || quoteId === targetId) && Number.isFinite(price) && price > 0,
+          reserve: res,
+          item,
           score: Math.sqrt(Math.max(1, res) * Math.max(1, vol))
         };
       })
-      .filter((p) => p.address);
+      .filter((p) => p.address && p.matches);
     const baseOnly = scored.filter((p) => p.isBase).sort((a, b) => b.score - a.score);
-    if (baseOnly.length) return baseOnly[0].address;
-    scored.sort((a, b) => b.score - a.score);
-    return scored[0]?.address || null;
+    if (baseOnly.length) return baseOnly[0];
+    scored.sort((a, b) => b.reserve - a.reserve);
+    return scored[0] || null;
   }
 
   function postEdge(path, payload) {
     return nativeFetch(path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(35000)
     });
   }
 
@@ -253,6 +259,9 @@
       await sleep(180);
     }
 
+    if (!Object.values(tickersByExchange).some(entry => entry.tickers.length)) {
+      throw new Error('No exchange data');
+    }
     return postEdge('/api/edge/perp-basis', {
       notionalUsd,
       perpFeeBps,
@@ -429,10 +438,11 @@
 
     const poolsUrl = `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${encodeURIComponent(mint)}/pools?include=dex,base_token,quote_token&page=1`;
     const poolsPayload = await browserJson(poolsUrl, 300000, true, { maxAttempts: 3, backoffs: [3500, 7000] });
-    const primaryPoolAddr = pickPrimaryPoolAddress(poolsPayload, mint);
+    const primaryPool = pickPrimaryPool(poolsPayload, mint);
+    const primaryPoolAddr = primaryPool?.address;
     if (!primaryPoolAddr) throw new Error(`No Solana DEX pool found for ${token}`);
 
-    const primaryOhlcvEndpoint = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(primaryPoolAddr)}/ohlcv/${tf}?aggregate=1&limit=${lim}`;
+    const primaryOhlcvEndpoint = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(primaryPoolAddr)}/ohlcv/${tf}?aggregate=1&limit=${lim + 1}${primaryPool.isBase ? '' : '&token=quote'}`;
     const primaryOhlcvPayload = await browserJson(primaryOhlcvEndpoint, ohlcvTtlMs, true, { maxAttempts: 3, backoffs: [4000, 8000] });
 
     const depletedOhlcvByAddress = {};
@@ -441,7 +451,7 @@
       for (const addr of DEPLETED_POOLS) {
         if (addr === primaryPoolAddr) continue;
         try {
-          const depUrl = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(addr)}/ohlcv/${tf}?aggregate=1&limit=${lim}`;
+          const depUrl = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(addr)}/ohlcv/${tf}?aggregate=1&limit=${lim + 1}`;
           depletedOhlcvByAddress[addr] = await browserJson(depUrl, ohlcvTtlMs, true, {
             maxAttempts: 2,
             backoffs: [4000]
@@ -456,7 +466,7 @@
     }
 
     const compactPoolsPayload = {
-      data: Array.isArray(poolsPayload?.data) ? poolsPayload.data.slice(0, 6) : [],
+      data: [primaryPool.item],
       included: Array.isArray(poolsPayload?.included)
         ? poolsPayload.included.filter((x) => x?.type === 'dex')
         : []
@@ -543,10 +553,9 @@
           if (u.pathname === '/api/leaderboard') return await bridgeLeaderboard();
         }
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 502,
-          headers: { 'content-type': 'application/json' }
-        });
+        // The public, read-only Worker route is independent of browser CORS and rate limits.
+        if (init?.signal?.aborted) throw err;
+        return nativeFetch(input, init);
       }
     }
 

@@ -30,6 +30,7 @@ import {
   buildSafeSwapActionPost
 } from '../../src/engine/actions.mjs';
 import { getUsEquityMarketSession, scanRwaOpportunities } from '../../src/engine/rwa-scanner.mjs';
+import { validFundingTick } from '../../src/clients/coingecko.mjs';
 import { computePerpCarryMetrics, scanPerpBasisCarry } from '../../src/engine/perp-basis.mjs';
 import { computeTwapSlicePlan, selectOptimalSliceSchedule } from '../../src/engine/slicer.mjs';
 import { DEFAULT_STRESS_LADDER, runSlippageStressTest } from '../../src/engine/stress-curve.mjs';
@@ -44,6 +45,8 @@ import {
 import { auditWalletExecution, parseSolanaSwapFromRpcTx } from '../../src/engine/wallet-audit.mjs';
 import {
   DEPLETED_SOLANA_POOLS,
+  closedCandleWindow,
+  resolveWindowConfig,
   runBacktestOnCandles,
   runLivePaperBacktest
 } from '../../src/engine/backtester.mjs';
@@ -57,6 +60,7 @@ import {
   twapSlicerToCsv,
   walletAuditToCsv
 } from '../../src/engine/reports.mjs';
+import { SECURITY_HEADERS } from '../../src/security-headers.mjs';
 import { STATIC_ASSETS } from './static-assets.mjs';
 
 const STABLE_MINTS = new Set([USDC_MINT, USDT_MINT]);
@@ -75,11 +79,7 @@ const EXCHANGE_DISPLAY_NAMES = {
   hyperliquid: 'Hyperliquid'
 };
 
-function parseOptionalNumber(val) {
-  if (val === null || val === undefined || val === '') return undefined;
-  const n = Number(val);
-  return Number.isFinite(n) ? n : undefined;
-}
+import { parseOptionalNumber, orderNumber, validateOrderInputs } from '../../src/order-input.mjs';
 
 function jsonResponse(payload, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(payload, null, 2), {
@@ -126,14 +126,27 @@ async function readJsonBody(request, maxBytes = 1024 * 1024) {
   }
 }
 
+const marketCooldowns = new Map();
 async function fastFetchJson(url, timeoutMs = 5500) {
+  const host = new URL(url).host;
+  const wait = (marketCooldowns.get(host) || 0) - Date.now();
+  if (wait > 0) {
+    throw Object.assign(new Error('Data source cooling down'), { httpStatus: 429, retryAfterSec: Math.ceil(wait / 1000) });
+  }
   const res = await fetch(url, {
     headers: { accept: 'application/json', 'user-agent': 'SolSpread/2.0' },
     signal: AbortSignal.timeout(timeoutMs)
   });
   if (!res.ok) {
-    const err = new Error(`HTTP ${res.status} from ${new URL(url).host}`);
+    const err = new Error(`HTTP ${res.status} from ${host}`);
     err.httpStatus = res.status;
+    if (res.status === 429) {
+      const retry = res.headers.get('Retry-After');
+      const ms = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+      const pause = Number.isFinite(ms) && ms > 0 ? ms : 30000;
+      marketCooldowns.set(host, Math.max(marketCooldowns.get(host) || 0, Date.now() + pause));
+      err.retryAfterSec = Math.ceil((marketCooldowns.get(host) - Date.now()) / 1000);
+    }
     throw err;
   }
   return res.json();
@@ -398,7 +411,7 @@ async function computeEdgePerpReport({
 
   const isLinear = (t) => ['USDT', 'USDC', 'USD'].includes(String(t || '').toUpperCase());
   const matchesTok = (ticker, tok) => {
-    if (!ticker || ticker.contract_type !== 'perpetual') return false;
+    if (!validFundingTick(ticker)) return false;
     if (!isLinear(ticker.target)) return false;
     const cid = String(ticker.coin_id || '').toLowerCase();
     if (tok.cgId && cid && cid === String(tok.cgId).toLowerCase()) return true;
@@ -633,7 +646,7 @@ async function runWorkerSlicer({
     throw Object.assign(new Error(`Could not resolve SPL decimals for mint ${base.mint}`), { statusCode: 400 });
   }
 
-  const clampedSize = Math.max(MIN_SLICE_SIZE_USD, Math.min(250000, Math.round(Number(totalSizeUsd) || 5000)));
+  const clampedSize = Math.max(MIN_SLICE_SIZE_USD, Math.min(250000, roundNum(Number(totalSizeUsd) || 5000, 2)));
   const clampedImpact = Math.max(5, Math.min(2000, Number(maxImpactBps) || 50));
   const clampedInterval = Math.max(5, Math.min(3600, Math.round(Number(intervalSec) || 30)));
   const solTxFeeUsd = CONFIG.defaultSolTxFeeUsd;
@@ -1211,11 +1224,10 @@ async function computeEdgeBacktest(body) {
 
   const strategy = body.strategy || 'mean-reversion';
   const rawDays = body.days != null ? Number(body.days) : 90;
-  const isDaily = rawDays > 7;
-  const timeframe = isDaily ? 'day' : 'hour';
-  const timeframeLabel = isDaily ? '1d' : '1h';
+  const { timeframe, timeframeLabel, limit } = resolveWindowConfig({ days: rawDays });
+  const isDaily = timeframe === 'day';
   const periodsPerYear = isDaily ? 365 : 24 * 365;
-  const capital = Math.max(100, Math.min(1000000, Number(body.initialCapitalUsd) || 10000));
+  const capital = orderNumber(body.initialCapitalUsd ?? 10000, 'capital', 100, 1000000, 2);
   const normalizedCohort = String(body.cohort || 'survivorship-free').toLowerCase() === 'live-only' ? 'live-only' : 'survivorship-free';
   const useDynamic = body.dynamicSlippage !== false && String(body.dynamicSlippage).toLowerCase() !== 'false';
 
@@ -1232,7 +1244,8 @@ async function computeEdgeBacktest(body) {
     throw Object.assign(new Error(`No Solana DEX pool found for ${base.symbol}`), { statusCode: 422 });
   }
 
-  const parsed = computeHourlyVolatilityFromOhlcv(body.primaryOhlcvPayload);
+  const asOfSec = Date.now() / 1000;
+  const parsed = closedCandleWindow(computeHourlyVolatilityFromOhlcv(body.primaryOhlcvPayload), timeframe, limit, asOfSec);
   if (parsed.candles.length < 10) {
     throw Object.assign(new Error(`Insufficient OHLCV candles (${parsed.candles.length}) for ${base.symbol}`), { statusCode: 422 });
   }
@@ -1272,7 +1285,7 @@ async function computeEdgeBacktest(body) {
     exitZ: Number.isFinite(Number(body.exitZ)) ? Number(body.exitZ) : 0,
     maxAnnualVolPct: Number(body.maxAnnualVolPct) || 180,
     stopLossBps: Number(body.stopLossBps) || 350,
-    feeBps: Number(body.feeBps) || 25,
+    feeBps: orderNumber(body.feeBps ?? 25, 'fee', 0, 10000, 4),
     slippageBps: effectiveSlippageBps,
     baseSlippageBps: effectiveSlippageBps,
     dynamicSlippage: useDynamic,
@@ -1308,7 +1321,7 @@ async function computeEdgeBacktest(body) {
       if (pool.address === primaryPool.address) continue;
       const raw = depletedMap[pool.address];
       if (!raw) continue;
-      const depParsed = computeHourlyVolatilityFromOhlcv(raw);
+      const depParsed = closedCandleWindow(computeHourlyVolatilityFromOhlcv(raw), timeframe, limit, asOfSec, parsed.candles);
       if (depParsed.candles.length < Math.max(safeLookback + 3, 10)) continue;
       const depLookback = Math.max(4, Math.min(Math.floor(depParsed.candles.length / 3), safeLookback));
       const depResult = runBacktestOnCandles(depParsed.candles, {
@@ -1408,8 +1421,8 @@ async function computeEdgeBacktest(body) {
       benchmarkSurvivorshipGapPct,
       interpretation:
         depletedRuns.length > 0
-          ? `Live-only ${base.symbol} returned ${liveResult.metrics.totalReturnPct}% vs ${survivorshipPortfolio.metrics.totalReturnPct}% across the survivorship-free cohort (${allPoolRuns.length} real pools incl. ${depletedRuns.map((d) => d.symbol).join(', ')}) — a ${survivorshipBiasGapPct >= 0 ? '+' : ''}${survivorshipBiasGapPct}% survivorship bias gap.`
-          : 'Live-only mode selected (depleted Solana pools omitted by request).',
+          ? `Live-only ${base.symbol} returned ${liveResult.metrics.totalReturnPct}% vs ${survivorshipPortfolio.metrics.totalReturnPct}% across this selected comparison (${allPoolRuns.length} real pools incl. ${depletedRuns.map((d) => d.symbol).join(', ')}) with a ${survivorshipBiasGapPct >= 0 ? '+' : ''}${survivorshipBiasGapPct} percentage point return gap.`
+          : normalizedCohort === 'live-only' ? 'Live-only mode selected.' : 'No comparable depleted pools returned.',
       liveOnly: { metrics: liveResult.metrics, equityCurve: liveResult.equityCurve },
       survivorshipFree: survivorshipPortfolio,
       pools: allPoolRuns.map((entry) => ({
@@ -1531,6 +1544,17 @@ const CACHEABLE_GET_ROUTES = new Set([
 
 export default {
   async fetch(request, env, ctx) {
+    const response = await router.fetch(request, env, ctx);
+    const headers = new Headers(response.headers);
+    for (const [key, value] of Object.entries(SECURITY_HEADERS)) headers.set(key, value);
+    return new Response(request.method === 'HEAD' ? null : response.body, {
+      status: response.status, statusText: response.statusText, headers
+    });
+  }
+};
+
+const router = {
+  async fetch(request, env, ctx) {
     setRuntimeEnv({
       COINGECKO_API_KEY: env?.COINGECKO_API_KEY || '',
       COINGECKO_API_TIER: env?.COINGECKO_API_TIER || 'auto',
@@ -1611,16 +1635,17 @@ export default {
       if (pathname === '/api/actions/safe-swap' || pathname === '/actions/safe-swap') {
         if (method === 'GET') {
           const token = q.get('token') || 'JUP';
-          const amountUsd = parseOptionalNumber(q.get('amount') ?? q.get('size')) ?? 500;
-          const maxImpactBps = parseOptionalNumber(q.get('maxImpactBps')) ?? 50;
+          const amountUsd = orderNumber(q.get('amount') ?? q.get('size') ?? 500, 'amountUsd', 1, 250000, 2);
+          const maxImpactBps = orderNumber(q.get('maxImpactBps') ?? 50, 'maxImpactBps', 5, 2000);
           const payload = await buildSafeSwapActionGet({ origin: url.origin, token, amountUsd, maxImpactBps });
           return maybeCacheAndReturn(jsonResponse(payload, 200, SOLANA_ACTIONS_HEADERS), 30);
         }
         if (method === 'POST') {
           const body = await readJsonBody(request);
+          validateOrderInputs(body);
           const token = q.get('token') || body.token || 'JUP';
-          const amountUsd = parseOptionalNumber(q.get('amount') ?? body.amount ?? body.amountUsd) ?? 100;
-          const slippageBps = parseOptionalNumber(q.get('slippageBps') ?? body.slippageBps) ?? 50;
+          const amountUsd = orderNumber(q.get('amount') ?? body.amount ?? body.amountUsd ?? 100, 'amountUsd', 1, 250000, 2);
+          const slippageBps = orderNumber(q.get('slippageBps') ?? body.slippageBps ?? 50, 'slippageBps', 5, 2500);
           const payload = await buildSafeSwapActionPost({
             account: body.account,
             token,
@@ -1632,14 +1657,15 @@ export default {
         return jsonResponse({ error: 'Only GET, POST, OPTIONS supported.' }, 405, SOLANA_ACTIONS_HEADERS);
       }
 
-      // Non-custodial Mainnet simulateTransaction dry-run (₩0)
+      // Non-custodial Mainnet simulateTransaction dry-run (KRW 0)
       if (pathname === '/api/simulate-slice') {
         if (method !== 'POST') return jsonResponse({ error: 'Use POST /api/simulate-slice' }, 405);
         const body = await readJsonBody(request);
+        validateOrderInputs(body);
         const report = await simulateSafeSwapSlice({
           token: body.token || q.get('token') || 'JUP',
-          amountUsd: parseOptionalNumber(body.amountUsd ?? body.amount ?? q.get('amountUsd')) ?? 500,
-          slippageBps: parseOptionalNumber(body.slippageBps ?? q.get('slippageBps')) ?? 50,
+          amountUsd: orderNumber(body.amountUsd ?? body.amount ?? q.get('amountUsd') ?? 500, 'amount', 1, 250000, 2),
+          slippageBps: orderNumber(body.slippageBps ?? q.get('slippageBps') ?? 50, 'slippage', 5, 2500),
           userPublicKey: body.userPublicKey || body.account || null
         });
         return jsonResponse(report, report.ok ? 200 : 422);
@@ -1650,24 +1676,28 @@ export default {
       // =====================================================================
       if (method === 'POST' && pathname === '/api/edge/rwa') {
         const body = await readJsonBody(request);
+        validateOrderInputs(body);
         const report = await computeEdgeRwaReport(body);
         return jsonResponse(report, 200);
       }
 
       if (method === 'POST' && pathname === '/api/edge/perp-basis') {
         const body = await readJsonBody(request);
+        validateOrderInputs(body);
         const report = await computeEdgePerpReport(body);
         return jsonResponse(report, 200);
       }
 
       if (method === 'POST' && pathname === '/api/edge/slicer') {
         const body = await readJsonBody(request);
+        validateOrderInputs(body);
         const report = await runWorkerSlicer(body);
         return jsonResponse(report, 200);
       }
 
       if (method === 'POST' && pathname === '/api/edge/stress-curve') {
         const body = await readJsonBody(request);
+        validateOrderInputs(body);
         const report = await computeEdgeStressCurve(body);
         return jsonResponse(report, 200);
       }
@@ -1752,9 +1782,9 @@ export default {
 
       if (pathname === '/api/slicer') {
         const token = q.get('token') || 'DRIFT';
-        const totalSizeUsd = parseOptionalNumber(q.get('size') ?? q.get('totalSizeUsd')) ?? 5000;
-        const maxImpactBps = parseOptionalNumber(q.get('maxImpactBps')) ?? 50;
-        const intervalSec = parseOptionalNumber(q.get('intervalSec')) ?? 30;
+        const totalSizeUsd = orderNumber(q.get('size') ?? q.get('totalSizeUsd') ?? 5000, 'totalSizeUsd', 50, 250000, 2);
+        const maxImpactBps = orderNumber(q.get('maxImpactBps') ?? 50, 'maxImpactBps', 5, 2000);
+        const intervalSec = orderNumber(q.get('intervalSec') ?? 30, 'intervalSec', 5, 3600);
         const cexFeeBps = parseOptionalNumber(q.get('cexFeeBps')) ?? CONFIG.defaultCexFeeBps;
         const report = tier.hasKey
           ? await computeTwapSlicePlan({ token, totalSizeUsd, maxImpactBps, intervalSec, cexFeeBps })
@@ -1764,7 +1794,7 @@ export default {
       }
 
       if (pathname === '/api/rwa-scanner') {
-        const notionalUsd = parseOptionalNumber(q.get('notional')) ?? 1000;
+        const notionalUsd = orderNumber(q.get('notional') ?? 1000, 'notionalUsd', 10, 250000, 2);
         const issuerFeeBps = parseOptionalNumber(q.get('issuerFeeBps') ?? q.get('cexFeeBps')) ?? CONFIG.defaultCexFeeBps;
         const full = q.get('full') === '1' || q.get('full') === 'true';
         const assets = full ? RWA_CATALOG : RWA_CATALOG.slice(0, 5);
@@ -1802,7 +1832,7 @@ export default {
       }
 
       if (pathname === '/api/perp-basis') {
-        const notionalUsd = parseOptionalNumber(q.get('notional')) ?? 1000;
+        const notionalUsd = orderNumber(q.get('notional') ?? 1000, 'notionalUsd', 10, 250000, 2);
         const perpFeeBps = parseOptionalNumber(q.get('perpFeeBps')) ?? 5;
         const holdDays = parseOptionalNumber(q.get('holdDays')) ?? 30;
         if (tier.hasKey) {
@@ -1814,27 +1844,22 @@ export default {
         const tickersByExchange = {};
         const exchangeEndpoints = {};
         let anyLoaded = false;
+        let lastFeedError;
         for (const exId of ['binance_futures', 'bybit', 'hyperliquid']) {
           const ep = `https://api.coingecko.com/api/v3/derivatives/exchanges/${exId}?include_tickers=unexpired`;
           try {
             const p = await fastFetchJson(ep, 5500);
-            tickersByExchange[exId] = { id: exId, name: p?.name || exId, tickers: Array.isArray(p?.tickers) ? p.tickers : [] };
+            tickersByExchange[exId] = { id: exId, name: p?.name || exId, tickers: Array.isArray(p?.tickers) ? p.tickers.filter(validFundingTick) : [] };
             exchangeEndpoints[exId] = ep;
             if (tickersByExchange[exId].tickers.length > 0) anyLoaded = true;
-          } catch {
+          } catch (err) {
+            lastFeedError = err;
             tickersByExchange[exId] = { id: exId, name: exId, tickers: [] };
           }
         }
         if (!anyLoaded) {
-          return jsonResponse(
-            {
-              error: 'CoinGecko public derivatives endpoint rate-limited the shared Cloudflare edge IP (HTTP 429). Open the web UI to use the visitor-IP Hybrid Edge Bridge, or configure COINGECKO_API_KEY.',
-              code: 'UPSTREAM_SHARED_IP_429',
-              attribution: CONFIG.attribution
-            },
-            503,
-            { 'retry-after': '30' }
-          );
+          if (lastFeedError?.httpStatus === 429) throw lastFeedError;
+          throw Object.assign(new Error('No current funding rates'), { statusCode: 503 });
         }
         const report = await computeEdgePerpReport({ notionalUsd, perpFeeBps, holdDays, tickersByExchange, exchangeEndpoints });
         if (q.get('format') === 'csv') return csvResponse('solspread-perp-basis.csv', perpBasisToCsv(report));
@@ -1896,8 +1921,8 @@ export default {
 
       if (pathname === '/api/stress-curve') {
         const token = sanitizeTokenParam(q.get('token'), 'DRIFT');
-        const customSizeUsd = parseOptionalNumber(q.get('size')) ?? 5000;
-        const maxImpactBps = parseOptionalNumber(q.get('maxImpactBps')) ?? 50;
+        const customSizeUsd = orderNumber(q.get('size') ?? 5000, 'customSizeUsd', 100, 250000, 2);
+        const maxImpactBps = orderNumber(q.get('maxImpactBps') ?? 50, 'maxImpactBps', 5, 2000);
         const cexFeeBps = parseOptionalNumber(q.get('cexFeeBps')) ?? CONFIG.defaultCexFeeBps;
         let report;
         if (tier.hasKey) {
@@ -1933,13 +1958,13 @@ export default {
         const hours = parseOptionalNumber(q.get('hours')) ?? null;
         const cohort = q.get('cohort') || 'survivorship-free';
         const dynamicSlippage = q.get('dynamicSlippage') !== 'false' && q.get('dynamicSlippage') !== '0';
-        const initialCapitalUsd = parseOptionalNumber(q.get('capital')) ?? 10000;
+        const initialCapitalUsd = orderNumber(q.get('capital') ?? 10000, 'capital', 100, 1000000, 2);
         const lookback = parseOptionalNumber(q.get('lookback')) ?? null;
         const entryZ = parseOptionalNumber(q.get('entryZ')) ?? 1.35;
         const exitZ = parseOptionalNumber(q.get('exitZ')) ?? 0.0;
         const maxAnnualVolPct = parseOptionalNumber(q.get('maxVol')) ?? 180;
         const stopLossBps = parseOptionalNumber(q.get('stopLossBps')) ?? 350;
-        const feeBps = parseOptionalNumber(q.get('feeBps')) ?? 25;
+        const feeBps = orderNumber(q.get('feeBps') ?? 25, 'fee', 0, 10000, 4);
         const slippageBps = parseOptionalNumber(q.get('slippageBps')) ?? null;
 
         let report;
@@ -1958,9 +1983,11 @@ export default {
             5500
           );
           const pools = normalizePoolsForMint(poolsPayload, base.mint);
-          const primaryPool = pools.find((p) => p.isTargetBase) || pools[0];
+          const primaryPool = pools.filter(p => p.isTargetBase)
+            .sort((a, b) => Math.max(1, b.reserveUsd) * Math.max(1, b.volume24hUsd) -
+              Math.max(1, a.reserveUsd) * Math.max(1, a.volume24hUsd))[0] || pools[0];
           if (!primaryPool) throw Object.assign(new Error(`No active DEX pool for ${base.symbol}`), { statusCode: 422 });
-          const primaryOhlcvEndpoint = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(primaryPool.address)}/ohlcv/${tf}?aggregate=1&limit=${lim}`;
+          const primaryOhlcvEndpoint = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(primaryPool.address)}/ohlcv/${tf}?aggregate=1&limit=${lim + 1}${primaryPool.isTargetBase ? '' : '&token=quote'}`;
           const primaryOhlcvPayload = await fastFetchJson(primaryOhlcvEndpoint, 6000);
           const depletedOhlcvByAddress = {};
           if (cohort !== 'live-only') {
@@ -1968,7 +1995,7 @@ export default {
               if (dep.address === primaryPool.address) continue;
               try {
                 depletedOhlcvByAddress[dep.address] = await fastFetchJson(
-                  `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(dep.address)}/ohlcv/${tf}?aggregate=1&limit=${lim}`,
+                  `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(dep.address)}/ohlcv/${tf}?aggregate=1&limit=${lim + 1}`,
                   5500
                 );
               } catch {
@@ -2018,7 +2045,7 @@ export default {
       }
 
       if (pathname === '/api/leaderboard') {
-        const notionalUsd = parseOptionalNumber(q.get('notional')) ?? 1000;
+        const notionalUsd = orderNumber(q.get('notional') ?? 1000, 'notionalUsd', 10, 250000, 2);
         const cexFeeBps = parseOptionalNumber(q.get('cexFeeBps')) ?? CONFIG.defaultCexFeeBps;
         if (tier.hasKey) {
           const report = await scanDislocationsLeaderboard({ notionalUsd, cexFeeBps });
@@ -2044,11 +2071,11 @@ export default {
       return finalizeHead(
         jsonResponse(
           {
-            error: safeMsg,
+            error: status >= 500 ? 'Market service unavailable. Please retry shortly.' : safeMsg,
             attribution: CONFIG.attribution
           },
           status,
-          status === 503 ? { 'retry-after': '30' } : {}
+          status === 503 ? { 'retry-after': String(err.retryAfterSec || 30) } : {}
         )
       );
     }

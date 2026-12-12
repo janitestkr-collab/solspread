@@ -37,13 +37,18 @@ export function selectOptimalSliceSchedule(
   if (!Number.isFinite(sizeUsd) || sizeUsd <= 0) {
     throw new Error('totalSizeUsd must be a positive number');
   }
-  const impactLimit = Math.max(1, Number(maxImpactBps) || 50);
-  const stepSec = Math.max(1, Math.round(Number(intervalSec) || 30));
-  const txFeePerSlice = Number.isFinite(Number(solTxFeeUsd)) ? Number(solTxFeeUsd) : CONFIG.defaultSolTxFeeUsd;
+  const impactLimit = Number(maxImpactBps);
+  const stepSec = Number(intervalSec);
+  if (!(impactLimit > 0 && Number.isFinite(impactLimit)) || !Number.isSafeInteger(stepSec) || stepSec < 1) {
+    throw new Error('Invalid impact limit or interval');
+  }
+  const txFeePerSlice = Number(solTxFeeUsd);
+  if (!Number.isFinite(txFeePerSlice) || txFeePerSlice < 0) throw new Error('Invalid fee per slice');
 
   const sorted = [...candidates]
     .map((c) => {
-      const slices = Math.max(1, Math.round(Number(c.slices) || 1));
+      const slices = Number(c.slices);
+      if (!Number.isSafeInteger(slices) || slices < 1 || slices > 1000) throw new Error('Invalid slice count');
       const sliceSizeUsd = c.sliceSizeUsd != null ? Number(c.sliceSizeUsd) : sizeUsd / slices;
       const routable = Boolean(c.routable);
       const buyImpactBps = routable && c.buyImpactBps != null && Number.isFinite(Number(c.buyImpactBps))
@@ -91,7 +96,8 @@ export function selectOptimalSliceSchedule(
     })
     .sort((a, b) => a.slices - b.slices);
 
-  const singleShot = sorted.find((c) => c.slices === 1) || sorted[0];
+  const singleShot = sorted.find((c) => c.slices === 1);
+  if (!singleShot) throw new Error('Missing single-shot baseline');
   const routablePlans = sorted.filter((c) => c.routable && c._rawExecutionCostUsd != null);
   const cliffAvoided = Boolean(singleShot && !singleShot.routable && routablePlans.length > 0);
 
@@ -157,6 +163,7 @@ export function selectOptimalSliceSchedule(
     }
   }
 
+  const totalCents = Math.round(sizeUsd * 100);
   const schedule = recommended
     ? Array.from({ length: recommended.slices }, (_, idx) => {
         const offsetSec = idx * stepSec;
@@ -164,7 +171,8 @@ export function selectOptimalSliceSchedule(
           sliceIndex: idx + 1,
           offsetSec,
           offsetLabel: formatOffsetLabel(offsetSec),
-          sizeUsd: recommended.sliceSizeUsd,
+          // Distribute the remainder without rounding every row in the same direction.
+          sizeUsd: (Math.floor(totalCents / recommended.slices) + Number(idx < totalCents % recommended.slices)) / 100,
           estImpactBps: recommended.buyImpactBps,
           venues: recommended.buyVenues
         };
@@ -174,7 +182,10 @@ export function selectOptimalSliceSchedule(
   let status = 'UNROUTABLE';
   let summary = `No routable Jupiter liquidity found for $${Math.round(sizeUsd).toLocaleString()} even when sliced.`;
   if (recommended) {
-    if (cliffAvoided) {
+    if (!recommended.meetsImpactTarget) {
+      status = 'ABOVE_LIMIT';
+      summary = `No route meets the ${impactLimit} bps limit. The lowest-cost route still has ${Math.abs(recommended.buyImpactBps)} bps impact. Try a smaller order.`;
+    } else if (cliffAvoided) {
       status = 'CLIFF_AVOIDED';
       summary = `CLIFF_AVOIDED: Single-shot $${Math.round(sizeUsd).toLocaleString()} hit LIQUIDITY_EXHAUSTED; splitting into ${recommended.slices} × $${recommended.sliceSizeUsd.toLocaleString()} every ${stepSec}s restores execution at ${recommended.buyImpactBps} bps est. impact.`;
     } else if (recommended.slices === 1) {
@@ -183,7 +194,7 @@ export function selectOptimalSliceSchedule(
     } else {
       status = 'TWAP_RECOMMENDED';
       const saveStr =
-        recommended.savingsVsSingleUsd != null
+        recommended.savingsVsSingleUsd > 0
           ? `saving ~$${recommended.savingsVsSingleUsd} (${recommended.savingsVsSingleBps} bps) vs single-shot`
           : `at ${recommended.buyImpactBps} bps est. impact`;
       summary = `Split $${Math.round(sizeUsd).toLocaleString()} into ${recommended.slices} × $${recommended.sliceSizeUsd.toLocaleString()} slices (${stepSec}s spacing, ${formatOffsetLabel(recommended.totalDurationSec)} window), ${saveStr}.`;
@@ -312,7 +323,7 @@ export async function computeTwapSlicePlan({
   cexFeeBps = CONFIG.defaultCexFeeBps
 } = {}) {
   const ctx = await resolveSlicerTokenContext(token);
-  const clampedSize = Math.max(MIN_SLICE_SIZE_USD, Math.min(250000, Math.round(Number(totalSizeUsd) || 5000)));
+  const clampedSize = Math.max(MIN_SLICE_SIZE_USD, Math.min(250000, roundNum(Number(totalSizeUsd) || 5000, 2)));
   const clampedImpact = Math.max(5, Math.min(2000, Number(maxImpactBps) || 50));
   const clampedInterval = Math.max(5, Math.min(3600, Math.round(Number(intervalSec) || 30)));
   const solTxFeeUsd = CONFIG.defaultSolTxFeeUsd;

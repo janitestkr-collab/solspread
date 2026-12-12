@@ -99,19 +99,19 @@
       <div class="stage-tabs" role="tablist">
         <button type="button" class="stage-tab active" data-stage="radar" role="tab" aria-selected="true" id="tab-radar">
           <span class="stage-num">01</span>
-          <span class="stage-label">Alpha Radar</span>
+          <span class="stage-label">Radar</span>
         </button>
         <button type="button" class="stage-tab" data-stage="slicer" role="tab" aria-selected="false" id="tab-slicer">
           <span class="stage-num">02</span>
-          <span class="stage-label">Cliff &amp; TWAP Slicer</span>
+          <span class="stage-label">Slicer</span>
         </button>
         <button type="button" class="stage-tab" data-stage="execute" role="tab" aria-selected="false" id="tab-execute">
           <span class="stage-num">03</span>
-          <span class="stage-label">Execute &amp; Wallet Audit</span>
+          <span class="stage-label">Simulate</span>
         </button>
         <button type="button" class="stage-tab" data-stage="backtest" role="tab" aria-selected="false" id="tab-backtest">
           <span class="stage-num">04</span>
-          <span class="stage-label">90d Survivorship Backtest</span>
+          <span class="stage-label">Backtest</span>
         </button>
       </div>
 
@@ -142,7 +142,7 @@
       <section class="hero-strip" id="radar-hero">
         <div class="hero-left">
           <h1 class="hero-headline" id="radar-hero-headline">
-            Scanning live Solana xStocks parity &amp; cross-venue perpetual funding carry…
+            Comparing quotes and funding costs…
           </h1>
           <div class="hero-status-bar">
             <span class="session-pill" id="rwa-session-pill">Loading US Session…</span>
@@ -258,7 +258,7 @@
           </div>
           <div class="card-foot">
             <span class="foot-hint">30d delta-neutral hold · Spot RT + 10 bps perp fee amortized into Net APR &amp; Break-Even</span>
-            <span class="foot-meta mono" id="perp-foot-meta">Click row →</span>
+            <span class="foot-meta mono" id="perp-foot-meta"></span>
           </div>
         </section>
       </div>
@@ -330,7 +330,7 @@
             Evaluating single-shot Jupiter liquidity &amp; optimal TWAP slice schedule…
           </h2>
           <div class="hero-status-bar">
-            <span class="verdict-badge" id="slicer-verdict-badge">ANALYZING…</span>
+            <span class="verdict-badge" id="slicer-verdict-badge">Comparing…</span>
             <span class="muted-meta mono" id="slicer-token-meta">DRIFT, $5,000 Order (50 bps Guardrail)</span>
           </div>
         </div>
@@ -454,7 +454,7 @@
             Verifying unsigned Jupiter swap on Solana Mainnet &amp; auditing wallet execution quality…
           </h2>
           <div class="hero-status-bar">
-            <span class="verdict-badge" id="exec-hero-badge">VERIFYING…</span>
+            <span class="verdict-badge" id="exec-hero-badge">Checking…</span>
             <span class="muted-meta mono" id="exec-hero-meta">Non-custodial · 0 SOL spent</span>
           </div>
         </div>
@@ -482,7 +482,7 @@
               <h2 class="card-title">Non-Custodial Mainnet Dry-Run &amp; Solana Blink</h2>
               <p class="card-sub">Unsigned Jupiter v1 swap verified via Solana RPC <code class="inline-code">simulateTransaction</code></p>
             </div>
-            <span class="mini-pill pill-emerald">0 SOL SPENT</span>
+            <span class="mini-pill pill-emerald">0 SOL spent</span>
           </div>
 
           <!-- Execution Controls -->
@@ -502,7 +502,7 @@
 
             <label class="field-box">
               <span class="field-label">Safe Slice (USDC)</span>
-              <input type="number" id="sim-amount" class="input-num mono" value="250" min="5" max="250000" step="10" />
+              <input type="number" id="sim-amount" class="input-num mono" value="250" min="5" max="250000" step="0.01" />
             </label>
 
             <label class="field-box field-sm">
@@ -519,7 +519,7 @@
               <span>Run Mainnet Dry-Run (0 SOL)</span>
             </button>
             <button type="button" class="btn-secondary" id="btn-sign-phantom" title="Connect Phantom or Solflare to review and sign client-side">
-              Connect &amp; Sign in Phantom
+              Connect wallet
             </button>
           </div>
 
@@ -660,7 +660,7 @@
       <section class="adv-params hidden" id="bt-advanced-drawer">
         <label class="adv-field">
           <span>Capital ($)</span>
-          <input type="number" id="bt-capital" class="input-compact mono" value="10000" min="100" max="1000000" step="1000" />
+          <input type="number" id="bt-capital" class="input-compact mono" value="10000" min="100" max="1000000" step="100" />
         </label>
         <label class="adv-field">
           <span>Lookback Bars</span>
@@ -695,7 +695,7 @@
             Loading 90-day real CoinGecko Onchain OHLCV across live &amp; depleted Solana pools…
           </h2>
           <div class="hero-status-bar">
-            <span class="verdict-badge badge-rose" id="bt-gap-badge">SURVIVORSHIP BIAS GAP</span>
+            <span class="verdict-badge badge-rose" id="bt-gap-badge">Paper backtest</span>
           </div>
         </div>
 
@@ -703,17 +703,17 @@
           <div class="hero-metric">
             <span class="metric-label">Live-Only Return</span>
             <strong class="metric-value mono" id="bt-live-ret">-</strong>
-            <span class="metric-sub mono" id="bt-live-sub">IS - · OOS -</span>
+            <span class="metric-sub mono" id="bt-live-sub">Waiting for observations</span>
           </div>
           <div class="hero-divider" aria-hidden="true"></div>
           <div class="hero-metric">
-            <span class="metric-label">Survivorship-Free Cohort</span>
+            <span class="metric-label">Selected cohort</span>
             <strong class="metric-value mono" id="bt-cohort-ret">-</strong>
-            <span class="metric-sub mono" id="bt-cohort-sub">4 Real Pools · Max DD -</span>
+            <span class="metric-sub mono" id="bt-cohort-sub">Awaiting pools</span>
           </div>
           <div class="hero-divider" aria-hidden="true"></div>
           <div class="hero-metric">
-            <span class="metric-label">Survivorship Bias Gap</span>
+            <span class="metric-label">Return gap</span>
             <strong class="metric-value mono text-rose" id="bt-gap-val">-</strong>
             <span class="metric-sub mono" id="bt-oos-sub">Live vs Cohort · Dynamic Slippage</span>
           </div>
@@ -725,7 +725,7 @@
         <div class="card-header">
           <div>
             <h2 class="card-title">Equity Curve &amp; 70/30 Walk-Forward Validation</h2>
-            <p class="card-sub" id="bt-chart-sub">Zero look-ahead next-bar open fills on real CoinGecko Onchain OHLCV candles</p>
+            <p class="card-sub" id="bt-chart-sub">Next-bar open fills using closed CoinGecko Onchain candles.</p>
           </div>
           <span class="mini-pill mono" id="bt-range-pill">-</span>
         </div>
@@ -733,7 +733,7 @@
         <!-- HTML Legend Strictly ABOVE SVG Plot Area (Zero Label Collisions) -->
         <div class="chart-legend" id="bt-chart-legend" aria-label="Equity Curve Legend">
           <span class="leg-item"><i class="swatch swatch-emerald"></i><span id="leg-live-name">Live-Only Pool (JUP)</span></span>
-          <span class="leg-item" id="leg-cohort-wrap"><i class="swatch swatch-rose"></i><span id="leg-cohort-name">Survivorship-Free Cohort (Live + Depleted Pools)</span></span>
+          <span class="leg-item" id="leg-cohort-wrap"><i class="swatch swatch-rose"></i><span id="leg-cohort-name">Selected cohort (Live + Depleted Pools)</span></span>
           <span class="leg-item"><i class="swatch swatch-muted-dash"></i>Buy &amp; Hold Benchmark</span>
           <span class="leg-item"><i class="swatch swatch-sky-dash"></i>70/30 Walk-Forward Split (IS | OOS)</span>
         </div>
@@ -753,8 +753,8 @@
       <section class="card">
         <div class="card-header compact-head">
           <div>
-            <h3 class="card-title">Verified CoinGecko Onchain Cohort Provenance</h3>
-            <p class="card-sub">100% real historical daily/hourly OHLCV candles, zero synthetic decay modeling</p>
+            <h3 class="card-title">Pool sources</h3>
+            <p class="card-sub">Check the pool address and the first and last candles used.</p>
           </div>
           <span class="mini-pill mono" id="bt-pools-count">-</span>
         </div>
@@ -784,7 +784,7 @@
         <summary class="disclosure-summary">
           <div class="disclosure-left">
             <span class="disclosure-title">Paper Trade Execution Ledger</span>
-            <span class="disclosure-sub">Every next-bar open entry/exit fill with dynamic reserve slippage &amp; realized PnL</span>
+            <span class="disclosure-sub">Entry, exit, trading costs and net results. Open positions close at the end of the window.</span>
           </div>
           <span class="disclosure-pill mono" id="bt-trades-pill">0 trades</span>
         </summary>
@@ -807,7 +807,7 @@
     <div class="drawer-head">
       <div>
         <h3 class="drawer-title">Provenance &amp; Data Inspector</h3>
-        <p class="drawer-sub" id="drawer-context-label">Active stage live endpoints &amp; payload</p>
+        <p class="drawer-sub" id="drawer-context-label">Sources and calculations for this view</p>
         <div class="drawer-tier-meta mono">CoinGecko Tier: <strong id="tier-value">Connecting…</strong></div>
       </div>
       <button type="button" class="btn-icon" id="btn-close-drawer" aria-label="Close Inspector">✕</button>
@@ -815,8 +815,8 @@
 
     <div class="drawer-tabs" role="tablist">
       <button type="button" class="drawer-tab active" data-dtab="provenance" role="tab">Endpoints</button>
-      <button type="button" class="drawer-tab" data-dtab="txlogs" role="tab">Tx &amp; RPC Logs</button>
-      <button type="button" class="drawer-tab" data-dtab="rawjson" role="tab">Raw JSON</button>
+      <button type="button" class="drawer-tab" data-dtab="txlogs" role="tab">Tx logs</button>
+      <button type="button" class="drawer-tab" data-dtab="rawjson" role="tab">JSON</button>
     </div>
 
     <div class="drawer-body" id="drawer-body"></div>

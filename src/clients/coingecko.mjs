@@ -35,14 +35,28 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function rateLimit(host, delayMs) {
+  return Object.assign(new Error(`HTTP 429 rate-limited by ${host}`), {
+    httpStatus: 429, retryAfterSec: Math.ceil(delayMs / 1000)
+  });
+}
+
 async function politeSpace(url, isPro) {
   const host = new URL(url).host;
-  const minGapMs = isPro ? 40 : host.includes('geckoterminal') ? 900 : 450;
-  const now = Date.now();
-  const nextAllowed = hostNextAt.get(host) || now;
-  const wait = nextAllowed - now;
-  hostNextAt.set(host, Math.max(now, nextAllowed) + minGapMs);
-  if (wait > 0) await sleep(wait);
+  const gap = isPro ? 40 : host.includes('geckoterminal') ? 2100 : 650;
+  // Recheck on wake: another request may have received a Retry-After meanwhile.
+  for (;;) {
+    const wait = (hostNextAt.get(host) || 0) - Date.now();
+    if (wait > 30000) throw rateLimit(host, wait);
+    if (wait <= 0) break;
+    await sleep(wait);
+  }
+  hostNextAt.set(host, Date.now() + gap);
+}
+
+function retryDelay(header, attempt) {
+  const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(delay) && delay > 0 ? delay : [4000, 8000, 15000, 20000, 30000][attempt];
 }
 
 function getCache(key) {
@@ -57,6 +71,11 @@ function getCache(key) {
 
 function setCache(key, value, ttlMs) {
   const entry = { value, expiresAt: Date.now() + ttlMs };
+  if (!lastGoodCache.has(key) && lastGoodCache.size >= 256) {
+    const oldest = lastGoodCache.keys().next().value;
+    cache.delete(oldest);
+    lastGoodCache.delete(oldest);
+  }
   cache.set(key, entry);
   lastGoodCache.set(key, { value, savedAt: Date.now() });
 }
@@ -115,13 +134,10 @@ async function fetchJsonWithRetry(url, headers, cacheKey, ttlMs = 45000, fallbac
         });
         if (res.status === 429) {
           const host = new URL(targetUrl).host;
-          lastError = new Error(`HTTP 429 rate-limited by ${host}`);
-          const retryAfter = Number(res.headers.get('retry-after') || 0);
-          const backoff = [2000, 4000, 7000, 10000, 14000][attempt] || 8000;
-          const waitMs = Math.min(20000, retryAfter > 0 ? retryAfter * 1000 : backoff);
-          // Push back shared host cooldown so concurrent callers do not hammer a 429 window
+          const waitMs = retryDelay(res.headers.get('retry-after') || '', attempt);
+          lastError = rateLimit(host, waitMs);
           hostNextAt.set(host, Math.max(hostNextAt.get(host) || 0, Date.now() + waitMs));
-          await sleep(waitMs);
+          if (waitMs > 30000 || attempt === 4 || lastGoodCache.has(cacheKey)) break;
           continue;
         }
         if ((res.status === 401 || res.status === 403) && fallbackUrl && targetUrl !== fallbackUrl) {
@@ -152,13 +168,14 @@ async function fetchJsonWithRetry(url, headers, cacheKey, ttlMs = 45000, fallbac
         return { data, meta };
       } catch (err) {
         lastError = err;
+        if (err?.httpStatus === 429) break;
         if (attempt < 4) await sleep(600 * (attempt + 1));
       }
     }
 
     // Stale-while-error fallback: return last genuine fetched payload on transient upstream failure
     const stale = lastGoodCache.get(cacheKey);
-    if (stale) {
+    if (stale && Date.now() - stale.savedAt <= 10 * 60 * 1000) {
       return {
         data: stale.value.data,
         meta: {
@@ -239,7 +256,7 @@ export async function getOnchainTokenPools(mint, page = 1) {
 
 export async function getOnchainPoolOhlcv(
   poolAddress,
-  { timeframe = 'hour', aggregate = 1, limit = 24, beforeTimestamp = null } = {}
+  { timeframe = 'hour', aggregate = 1, limit = 24, beforeTimestamp = null, token = 'base' } = {}
 ) {
   const { onchainBase, headers } = buildRestBase();
   const safeTf = timeframe === 'day' || timeframe === 'minute' ? timeframe : 'hour';
@@ -252,11 +269,12 @@ export async function getOnchainPoolOhlcv(
 
   // Only batch hourly non-paginated queries to 168 bars; never force 168 on daily or paginated queries
   const fetchLimit = safeTf === 'hour' && safeAgg === 1 && !beforeTs && safeLimit <= 168 ? 168 : safeLimit;
+  const side = token === 'quote' ? 'quote' : 'base';
   const beforeQs = beforeTs ? `&before_timestamp=${beforeTs}` : '';
-  const pathPart = `/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${encodeURIComponent(safeTf)}?aggregate=${safeAgg}&limit=${fetchLimit}${beforeQs}`;
+  const pathPart = `/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${encodeURIComponent(safeTf)}?aggregate=${safeAgg}&limit=${fetchLimit}${beforeQs}${side === 'quote' ? '&token=quote' : ''}`;
   const url = `${onchainBase}${pathPart}`;
   const fallback = `https://api.geckoterminal.com/api/v2${pathPart}`;
-  const cacheKey = `onchain:ohlcv:${poolAddress}:${safeTf}:${safeAgg}:${fetchLimit}:${beforeTs || 'latest'}`;
+  const cacheKey = `onchain:ohlcv:${poolAddress}:${side}:${safeTf}:${safeAgg}:${fetchLimit}:${beforeTs || 'latest'}`;
 
   const res = await fetchJsonWithRetry(url, headers, cacheKey, 180000, fallback);
   if (fetchLimit > safeLimit && Array.isArray(res.data?.data?.attributes?.ohlcv_list)) {
@@ -347,6 +365,12 @@ export async function getOnchainPoolOhlcvPaginated(
       staleFallback: Boolean(lastMeta?.staleFallback)
     }
   };
+}
+
+// Pool trade kinds are quoted from the perspective of the base asset.
+export function tradeSide(kind, isTargetBase) {
+  if (kind !== 'buy' && kind !== 'sell') return null;
+  return isTargetBase ? kind : kind === 'buy' ? 'sell' : 'buy';
 }
 
 export async function getOnchainPoolTrades(poolAddress, minVolumeUsd = 10) {
@@ -496,58 +520,68 @@ export async function getRwaMarkets() {
  * Live Perpetual Derivatives markets across Binance Futures, Bybit, and Hyperliquid.
  * Works natively in both Public Free and Analyst/Pro tiers with polite spacing + 120s cache.
  */
+export function validFundingTick(ticker) {
+  const rate = ticker?.funding_rate;
+  return ticker?.contract_type === 'perpetual' &&
+    (typeof rate === 'number' || (typeof rate === 'string' && rate.trim() !== '')) &&
+    Number.isFinite(Number(rate));
+}
+
 export async function getDerivativesMarkets() {
-  const { restBase, headers, tier } = buildRestBase();
-  const listUrl = `${restBase}/derivatives/exchanges?per_page=15&page=1`;
+  const { restBase, headers, tier, hasKey } = buildRestBase();
+  // Each venue already returns its summary. Conserve the public quota for
+  // the actual quotes and keep the wider exchange directory for keyed tiers.
+  const listUrl = restBase + '/derivatives/exchanges?per_page=15&page=1';
   const listFallback = 'https://api.coingecko.com/api/v3/derivatives/exchanges?per_page=15&page=1';
-
-  const listRes = await fetchJsonWithRetry(listUrl, headers, 'cg:deriv:exchanges:list', 120000, listFallback);
-  const exchanges = Array.isArray(listRes.data) ? listRes.data : [];
-
   const tickersByExchange = {};
   const exchangeEndpoints = {};
   const exchangeErrors = {};
-
-  // Polite sequential fetch across the 3 core perpetual venues to prevent Public 429 bursts
+  const staleExchanges = [];
+  const summaries = [];
+  let lastError;
+  let firstSource;
   for (const exId of DERIVATIVE_EXCHANGE_IDS) {
-    const exUrl = `${restBase}/derivatives/exchanges/${exId}?include_tickers=unexpired`;
-    const exFallback = `https://api.coingecko.com/api/v3/derivatives/exchanges/${exId}?include_tickers=unexpired`;
+    const suffix = '/derivatives/exchanges/' + exId + '?include_tickers=unexpired';
     try {
-      const exRes = await fetchJsonWithRetry(exUrl, headers, `cg:deriv:ex:${exId}`, 120000, exFallback);
-      const exPayload = exRes.data || {};
+      const { data, meta } = await fetchJsonWithRetry(restBase + suffix, headers, 'cg:deriv:ex:' + exId,
+        120000, 'https://api.coingecko.com/api/v3' + suffix);
+      const tickers = Array.isArray(data?.tickers) ? data.tickers.filter(validFundingTick) : [];
+      if (!tickers.length) throw new Error('No current funding rates');
+      firstSource ??= meta;
+      if (meta.staleFallback) staleExchanges.push(exId);
+      summaries.push({
+        id: exId, name: data.name || exId, open_interest_btc: data.open_interest_btc,
+        trade_volume_24h_btc: data.trade_volume_24h_btc, number_of_perpetual_pairs: data.number_of_perpetual_pairs
+      });
       tickersByExchange[exId] = {
-        id: exId,
-        name: exPayload.name || exId,
-        openInterestBtc: Number(exPayload.open_interest_btc || 0),
-        volume24hBtc: Number(exPayload.trade_volume_24h_btc || 0),
-        perpetualPairs: Number(exPayload.number_of_perpetual_pairs || 0),
-        tickers: Array.isArray(exPayload.tickers) ? exPayload.tickers : []
+        id: exId, name: data.name || exId, openInterestBtc: Number(data.open_interest_btc || 0),
+        volume24hBtc: Number(data.trade_volume_24h_btc || 0),
+        perpetualPairs: Number(data.number_of_perpetual_pairs ?? tickers.length), tickers
       };
-      exchangeEndpoints[exId] = exRes.meta.endpoint;
+      exchangeEndpoints[exId] = meta.endpoint;
     } catch (err) {
-      exchangeErrors[exId] = err.message;
-      tickersByExchange[exId] = {
-        id: exId,
-        name: exId,
-        openInterestBtc: 0,
-        volume24hBtc: 0,
-        perpetualPairs: 0,
-        tickers: []
-      };
+      lastError = err;
+      exchangeErrors[exId] = err?.httpStatus === 429 ? 'Rate limited' : 'Funding data unavailable';
+      tickersByExchange[exId] = { id: exId, name: exId, tickers: [] };
     }
   }
-
+  if (!firstSource) {
+    if (lastError?.httpStatus === 429) throw lastError;
+    throw Object.assign(new Error('No current funding rates'), { statusCode: 503 });
+  }
+  const list = hasKey && await fetchJsonWithRetry(listUrl, headers, 'cg:deriv:exchanges:list', 120000, listFallback).catch(() => null);
   return {
-    exchanges,
+    exchanges: Array.isArray(list?.data) ? list.data : summaries,
     tickersByExchange,
     meta: {
-      endpoint: listRes.meta.endpoint,
+      endpoint: list?.meta?.endpoint ?? firstSource.endpoint,
       exchangeEndpoints,
-      exchangeErrors: Object.keys(exchangeErrors).length > 0 ? exchangeErrors : null,
-      exchangesLoaded: DERIVATIVE_EXCHANGE_IDS.filter((id) => tickersByExchange[id].tickers.length > 0),
+      exchangeErrors: Object.keys(exchangeErrors).length ? exchangeErrors : null,
+      exchangesLoaded: Object.keys(exchangeEndpoints),
+      staleExchanges,
       mode: tier === 'pro' ? 'coingecko_pro_derivatives' : 'coingecko_public_derivatives',
-      tier: listRes.meta.tier,
-      fetchedAt: new Date().toISOString()
+      tier: firstSource.tier,
+      fetchedAt: firstSource.fetchedAt
     }
   };
 }
@@ -703,7 +737,7 @@ export async function getOnchainMegafilterPools({
  * CoinGecko Analyst/Pro Token Top Traders (`/onchain/networks/solana/tokens/{mint}/top_traders`)
  * with 100% live Public fallback aggregating real active wallets from `getOnchainPoolTrades`.
  */
-export async function getOnchainTokenTopTraders(mint, poolAddress = null) {
+export async function getOnchainTokenTopTraders(mint, poolAddress = null, isTargetBase = true) {
   const { onchainBase, headers, tier, hasKey } = buildRestBase();
   const analystEndpoints = ['/onchain/networks/solana/tokens/{address}/top_traders'];
 
@@ -789,7 +823,8 @@ export async function getOnchainTokenTopTraders(mint, poolAddress = null) {
     const address = a.tx_from_address;
     const vol = Number(a.volume_in_usd || 0);
     if (!address || !Number.isFinite(vol) || vol <= 0) continue;
-    const kind = a.kind === 'sell' ? 'sell' : 'buy';
+    const kind = tradeSide(a.kind, isTargetBase);
+    if (!kind) continue;
     const cur = byWallet.get(address) || {
       address,
       buyVolumeUsd: 0,

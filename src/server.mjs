@@ -123,20 +123,19 @@ function serveStatic(reqPath, res) {
   fs.createReadStream(fullPath).pipe(res);
 }
 
-function parseOptionalNumber(val) {
-  if (val === null || val === undefined || val === '') return undefined;
-  const n = Number(val);
-  return Number.isFinite(n) ? n : undefined;
-}
+import { parseOptionalNumber, orderNumber, validateOrderInputs } from './order-input.mjs';
+
+import { SECURITY_HEADERS } from './security-headers.mjs';
 
 export function createSolSpreadServer() {
   return http.createServer(async (req, res) => {
+    for (const [key, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(key, value);
     try {
       const origin = `http://${req.headers.host || '127.0.0.1'}`;
       const url = new URL(req.url || '/', origin);
       const pathname = url.pathname;
       const q = url.searchParams;
-      const method = (req.method || 'GET').toUpperCase();
+      const method = req.method === 'HEAD' ? 'GET' : (req.method || 'GET').toUpperCase();
 
       // CORS / Solana Actions preflight
       if (method === 'OPTIONS') {
@@ -154,16 +153,17 @@ export function createSolSpreadServer() {
       if (pathname === '/api/actions/safe-swap' || pathname === '/actions/safe-swap') {
         if (method === 'GET') {
           const token = q.get('token') || 'JUP';
-          const amountUsd = parseOptionalNumber(q.get('amount') ?? q.get('size')) ?? 500;
-          const maxImpactBps = parseOptionalNumber(q.get('maxImpactBps')) ?? 50;
+          const amountUsd = orderNumber(q.get('amount') ?? q.get('size') ?? 500, 'amountUsd', 1, 250000, 2);
+          const maxImpactBps = orderNumber(q.get('maxImpactBps') ?? 50, 'maxImpactBps', 5, 2000);
           const payload = await buildSafeSwapActionGet({ origin, token, amountUsd, maxImpactBps });
           return sendJson(res, 200, payload, SOLANA_ACTIONS_HEADERS);
         }
         if (method === 'POST') {
           const body = await readJsonBody(req);
+          validateOrderInputs(body);
           const token = q.get('token') || body.token || 'JUP';
-          const amountUsd = parseOptionalNumber(q.get('amount') ?? body.amount ?? body.amountUsd) ?? 100;
-          const slippageBps = parseOptionalNumber(q.get('slippageBps') ?? body.slippageBps) ?? 50;
+          const amountUsd = orderNumber(q.get('amount') ?? body.amount ?? body.amountUsd ?? 100, 'amountUsd', 1, 250000, 2);
+          const slippageBps = orderNumber(q.get('slippageBps') ?? body.slippageBps ?? 50, 'slippageBps', 5, 2500);
           const payload = await buildSafeSwapActionPost({
             account: body.account,
             token,
@@ -175,15 +175,16 @@ export function createSolSpreadServer() {
         return sendJson(res, 405, { error: 'Only GET, POST, OPTIONS supported on Solana Action endpoint.' }, SOLANA_ACTIONS_HEADERS);
       }
 
-      // Non-custodial Mainnet simulateTransaction dry-run (₩0)
+      // Non-custodial Mainnet simulateTransaction dry-run (KRW 0)
       if (pathname === '/api/simulate-slice') {
         if (method !== 'POST') {
           return sendJson(res, 405, { error: 'Use POST /api/simulate-slice with JSON body.' });
         }
         const body = await readJsonBody(req);
+        validateOrderInputs(body);
         const token = body.token || q.get('token') || 'JUP';
-        const amountUsd = parseOptionalNumber(body.amountUsd ?? body.amount ?? q.get('amountUsd')) ?? 500;
-        const slippageBps = parseOptionalNumber(body.slippageBps ?? q.get('slippageBps')) ?? 50;
+        const amountUsd = orderNumber(body.amountUsd ?? body.amount ?? q.get('amountUsd') ?? 500, 'amountUsd', 1, 250000, 2);
+        const slippageBps = orderNumber(body.slippageBps ?? q.get('slippageBps') ?? 50, 'slippageBps', 5, 2500);
         const userPublicKey = body.userPublicKey || body.account || null;
         const report = await simulateSafeSwapSlice({
           token,
@@ -222,7 +223,7 @@ export function createSolSpreadServer() {
       }
 
       if (pathname === '/api/rwa-scanner') {
-        const notionalUsd = parseOptionalNumber(q.get('notional')) ?? 1000;
+        const notionalUsd = orderNumber(q.get('notional') ?? 1000, 'notionalUsd', 10, 250000, 2);
         const issuerFeeBps = parseOptionalNumber(q.get('issuerFeeBps') ?? q.get('cexFeeBps')) ?? CONFIG.defaultCexFeeBps;
         const full = q.get('full') === '1' || q.get('full') === 'true';
         const assets = full ? RWA_CATALOG : RWA_CATALOG.slice(0, 5);
@@ -234,7 +235,7 @@ export function createSolSpreadServer() {
       }
 
       if (pathname === '/api/perp-basis') {
-        const notionalUsd = parseOptionalNumber(q.get('notional')) ?? 1000;
+        const notionalUsd = orderNumber(q.get('notional') ?? 1000, 'notionalUsd', 10, 250000, 2);
         const perpFeeBps = parseOptionalNumber(q.get('perpFeeBps')) ?? 5;
         const holdDays = parseOptionalNumber(q.get('holdDays')) ?? 30;
         const report = await scanPerpBasisCarry({ notionalUsd, perpFeeBps, holdDays });
@@ -256,9 +257,9 @@ export function createSolSpreadServer() {
 
       if (pathname === '/api/slicer') {
         const token = q.get('token') || 'DRIFT';
-        const totalSizeUsd = parseOptionalNumber(q.get('size') ?? q.get('totalSizeUsd')) ?? 5000;
-        const maxImpactBps = parseOptionalNumber(q.get('maxImpactBps')) ?? 50;
-        const intervalSec = parseOptionalNumber(q.get('intervalSec')) ?? 30;
+        const totalSizeUsd = orderNumber(q.get('size') ?? q.get('totalSizeUsd') ?? 5000, 'totalSizeUsd', 50, 250000, 2);
+        const maxImpactBps = orderNumber(q.get('maxImpactBps') ?? 50, 'maxImpactBps', 5, 2000);
+        const intervalSec = orderNumber(q.get('intervalSec') ?? 30, 'intervalSec', 5, 3600);
         const cexFeeBps = parseOptionalNumber(q.get('cexFeeBps')) ?? CONFIG.defaultCexFeeBps;
         const report = await computeTwapSlicePlan({
           token,
@@ -285,8 +286,8 @@ export function createSolSpreadServer() {
 
       if (pathname === '/api/stress-curve') {
         const token = q.get('token') || 'DRIFT';
-        const customSizeUsd = parseOptionalNumber(q.get('size')) ?? 5000;
-        const maxImpactBps = parseOptionalNumber(q.get('maxImpactBps')) ?? 50;
+        const customSizeUsd = orderNumber(q.get('size') ?? 5000, 'customSizeUsd', 100, 250000, 2);
+        const maxImpactBps = orderNumber(q.get('maxImpactBps') ?? 50, 'maxImpactBps', 5, 2000);
         const cexFeeBps = parseOptionalNumber(q.get('cexFeeBps')) ?? CONFIG.defaultCexFeeBps;
         const report = await runSlippageStressTest({ token, customSizeUsd, maxImpactBps, cexFeeBps });
         if (q.get('format') === 'csv') {
@@ -303,7 +304,7 @@ export function createSolSpreadServer() {
       }
 
       if (pathname === '/api/leaderboard') {
-        const notionalUsd = parseOptionalNumber(q.get('notional')) ?? 1000;
+        const notionalUsd = orderNumber(q.get('notional') ?? 1000, 'notionalUsd', 10, 250000, 2);
         const cexFeeBps = parseOptionalNumber(q.get('cexFeeBps')) ?? CONFIG.defaultCexFeeBps;
         const report = await scanDislocationsLeaderboard({ notionalUsd, cexFeeBps });
         return sendJson(res, 200, report);
@@ -316,13 +317,13 @@ export function createSolSpreadServer() {
         const hours = parseOptionalNumber(q.get('hours')) ?? null;
         const cohort = q.get('cohort') || 'survivorship-free';
         const dynamicSlippage = q.get('dynamicSlippage') !== 'false' && q.get('dynamicSlippage') !== '0';
-        const initialCapitalUsd = parseOptionalNumber(q.get('capital')) ?? 10000;
+        const initialCapitalUsd = orderNumber(q.get('capital') ?? 10000, 'capital', 100, 1000000, 2);
         const lookback = parseOptionalNumber(q.get('lookback')) ?? null;
         const entryZ = parseOptionalNumber(q.get('entryZ')) ?? 1.35;
         const exitZ = parseOptionalNumber(q.get('exitZ')) ?? 0.0;
         const maxAnnualVolPct = parseOptionalNumber(q.get('maxVol')) ?? 180;
         const stopLossBps = parseOptionalNumber(q.get('stopLossBps')) ?? 350;
-        const feeBps = parseOptionalNumber(q.get('feeBps')) ?? 25;
+        const feeBps = orderNumber(q.get('feeBps') ?? 25, 'fee', 0, 10000, 4);
         const slippageBps = parseOptionalNumber(q.get('slippageBps'));
 
         const report = await runLivePaperBacktest({
@@ -353,11 +354,12 @@ export function createSolSpreadServer() {
 
       return serveStatic(pathname, res);
     } catch (err) {
-      const code = Number(err?.statusCode) || 500;
+      const code = err?.httpStatus === 429 ? 503 : Number(err?.statusCode) ||
+        (/^(Unknown token|Invalid |Missing |Token .* not found|Malformed )/i.test(err?.message) ? 400 : 500);
       return sendJson(res, code, {
-        error: err?.message || 'Internal server error',
+        error: code >= 500 ? 'Market service unavailable. Please retry shortly.' : err?.message || 'Invalid request',
         attribution: CONFIG.attribution
-      });
+      }, code === 503 ? { 'retry-after': String(err.retryAfterSec || 30) } : {});
     }
   });
 }

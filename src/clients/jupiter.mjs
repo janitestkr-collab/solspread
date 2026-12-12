@@ -13,6 +13,19 @@ import {
 } from './solana-rpc.mjs';
 
 const quoteCache = new Map();
+const retryAt = new Map();
+function cooling(url) {
+  return (retryAt.get(new URL(url).host) || 0) > Date.now();
+}
+
+function pauseHost(url, response) {
+  const host = new URL(url).host;
+  const retry = response.headers.get('Retry-After');
+  const ms = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+  const wait = Number.isFinite(ms) && ms > 0 ? ms : 1500;
+  retryAt.set(host, Math.max(retryAt.get(host) || 0, Date.now() + wait));
+  return wait;
+}
 let lastFundedPresetWallet = null;
 
 function getCachedQuote(key) {
@@ -26,6 +39,7 @@ function getCachedQuote(key) {
 }
 
 function setCachedQuote(key, value, ttlMs = 20000) {
+  if (!quoteCache.has(key) && quoteCache.size >= 512) quoteCache.delete(quoteCache.keys().next().value);
   quoteCache.set(key, { value, expiresAt: Date.now() + ttlMs });
 }
 
@@ -80,13 +94,20 @@ export async function fetchRawJupiterQuote({
   for (const base of urls) {
     const url = `${base}?${qs}`;
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (cooling(url)) {
+        lastReason = 'RATE_LIMITED';
+        break;
+      }
       try {
         const res = await fetch(url, {
           headers: { accept: 'application/json', 'user-agent': 'SolSpread/2.0' },
           signal: AbortSignal.timeout(10000)
         });
         if (res.status === 429) {
-          await sleep(500 * (attempt + 1));
+          lastReason = 'RATE_LIMITED';
+          const wait = pauseHost(url, res);
+          if (attempt || wait > 2000) break;
+          await sleep(wait);
           continue;
         }
         const json = await res.json().catch(() => null);
@@ -105,6 +126,15 @@ export async function fetchRawJupiterQuote({
           }
           continue;
         }
+        const impact = json.priceImpactPct;
+        const validImpact = (typeof impact === 'string' || typeof impact === 'number') &&
+          String(impact).trim() && Number.isFinite(Number(impact) * 10000);
+        if (json.inputMint !== inputMint || json.outputMint !== outputMint ||
+            String(json.inAmount) !== String(amount) || !/^[1-9]\d*$/.test(String(json.outAmount)) ||
+            Number(json.slippageBps) !== Number(slippageBps) || !validImpact) {
+          lastReason = 'QUOTE_MISMATCH';
+          break;
+        }
         const routes = Array.isArray(json.routePlan)
           ? json.routePlan.map((hop) => ({
               label: hop?.swapInfo?.label || 'Unknown AMM',
@@ -121,8 +151,8 @@ export async function fetchRawJupiterQuote({
           inAmount: json.inAmount,
           outAmount: json.outAmount,
           // Jupiter v1 priceImpactPct is a decimal fraction (e.g. 0.0060 = 0.60% = 60 bps)
-          priceImpactFraction: Number(json.priceImpactPct || 0),
-          priceImpactBps: Number(json.priceImpactPct || 0) * 10000,
+          priceImpactFraction: Number(impact),
+          priceImpactBps: Number(impact) * 10000,
           swapUsdValue: json.swapUsdValue ? Number(json.swapUsdValue) : null,
           contextSlot,
           routes,
@@ -194,6 +224,10 @@ export async function buildJupiterSwapTransaction({
 
   for (const url of swapUrls) {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (cooling(url)) {
+        lastReason = 'RATE_LIMITED';
+        break;
+      }
       try {
         const res = await fetch(url, {
           method: 'POST',
@@ -212,7 +246,10 @@ export async function buildJupiterSwapTransaction({
           signal: AbortSignal.timeout(12000)
         });
         if (res.status === 429) {
-          await sleep(500 * (attempt + 1));
+          lastReason = 'RATE_LIMITED';
+          const wait = pauseHost(url, res);
+          if (attempt || wait > 2000) break;
+          await sleep(wait);
           continue;
         }
         const json = await res.json().catch(() => null);
@@ -247,11 +284,13 @@ export async function buildJupiterSwapTransaction({
 }
 
 /**
- * Non-custodial ₩0 mainnet swap dry-run:
+ * Non-custodial KRW 0 mainnet swap dry-run:
  * 1. Fetches live Jupiter Swap v1 unsigned serialized transaction for USDC -> Target SPL
  * 2. Runs real Solana mainnet RPC `simulateTransaction` (`sigVerify: false`, `replaceRecentBlockhash: true`)
  * 3. Returns compute units, priority/base fee, program logs, byte size, and explicit safety verdict.
  */
+import { orderNumber } from '../order-input.mjs';
+
 export async function simulateSafeSwapSlice({
   token = 'JUP',
   inputMint = USDC_MINT,
@@ -259,6 +298,11 @@ export async function simulateSafeSwapSlice({
   slippageBps = 50,
   userPublicKey = null
 } = {}) {
+  const safeAmountUsd = orderNumber(amountUsd, 'amount', 1, 250000, 2);
+  const safeSlippageBps = orderNumber(slippageBps, 'slippage', 5, 2500);
+  if (userPublicKey != null && !isValidSolanaAddress(userPublicKey)) {
+    throw Object.assign(new Error('Invalid Solana wallet address'), { statusCode: 400 });
+  }
   const resolved = findTokenBySymbolOrMint(token);
   if (!resolved) {
     throw new Error(`Unknown token symbol or invalid Solana SPL mint address: "${token}"`);
@@ -275,8 +319,6 @@ export async function simulateSafeSwapSlice({
     throw new Error(`Could not resolve SPL decimals for mint ${resolved.mint}`);
   }
 
-  const safeAmountUsd = Math.max(1, Math.min(250000, Number(amountUsd) || 500));
-  const safeSlippageBps = Math.max(5, Math.min(2500, Math.round(Number(slippageBps) || 50)));
 
   if (resolved.mint === inputMint) {
     return {
@@ -433,16 +475,20 @@ export async function simulateSafeSwapSlice({
   let safetyVerdict = 'SIMULATION_WARNING';
   let safetyDetail = 'Mainnet RPC simulation reported an execution error.';
   if (simulation?.passed) {
-    if (buyImpactBps == null || Math.abs(buyImpactBps) <= 150) {
+    if (buyImpactBps == null) {
+      safetyDetail = 'Impact unavailable. Request a fresh quote.';
+    } else if (Math.abs(buyImpactBps) <= 150) {
       safetyVerdict = 'SIMULATION_PASSED';
-      safetyDetail = `Mainnet RPC simulateTransaction passed (${simulation.unitsConsumed ?? 'N/A'} CU, ${buyImpactBps ?? 0} bps impact, ${transactionBytes} bytes).`;
+      safetyDetail = `Mainnet RPC simulateTransaction passed (${simulation.unitsConsumed ?? 'N/A'} CU, ${buyImpactBps} bps impact, ${transactionBytes} bytes).`;
     } else {
       safetyVerdict = 'SIMULATION_ELEVATED_IMPACT';
       safetyDetail = `Mainnet RPC simulateTransaction passed (${simulation.unitsConsumed ?? 'N/A'} CU), but price impact (${buyImpactBps} bps) exceeds 150 bps guardrail — consider TWAP slicing.`;
     }
   } else if (simulation?.err) {
-    const errText = typeof simulation.err === 'string' ? simulation.err : JSON.stringify(simulation.err);
-    safetyDetail = `Mainnet RPC simulateTransaction returned error: ${errText}`;
+    const code = simulation.err?.InstructionError?.[1]?.Custom;
+    safetyDetail = code === 6024
+      ? 'This wallet cannot cover the swap and fees. Try a smaller amount.'
+      : 'The mainnet simulation did not pass. Check the transaction details before retrying.';
   }
 
   return {

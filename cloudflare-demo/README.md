@@ -1,17 +1,21 @@
-# SolSpread v2 — Cloudflare Workers Live Demo Wrapper
+# SolSpread Worker
 
-This isolated subfolder deploys a **100% free, zero-paid-binding hosted web demo** of SolSpread v2 on Cloudflare Workers (`workers.dev`) without adding any dependencies to the zero-dependency Node.js 22+ root package.
+The [Node app](../README.md) and this Worker use the same [calculation code](../src/engine/) and [market clients](../src/clients/). The Worker handles HTTP requests in [src/worker.mjs](src/worker.mjs). The browser adapter in [src/edge-bridge.js](src/edge-bridge.js) keeps the edge response format compatible with the main interface.
 
-- Reuses the exact deterministic core engines (`../src/engine/*`, `../src/clients/*`, `../src/config.mjs`) and institutional UI (`../public/`).
-- Uses **zero paid bindings** (no KV, no D1, no R2, no Durable Objects).
-- Supports **Zero-Key Public Hybrid Mode** out of the box via a Hybrid Edge Bridge (`src/edge-bridge.js` → `POST /api/edge/*`) that avoids shared Cloudflare Worker IP rate-limits while running all financial math, live Jupiter routing, and Solana mainnet `simulateTransaction` verification server-side on the Worker.
-- Automatically promotes to CoinGecko Analyst / Pro API endpoints if `COINGECKO_API_KEY` is configured as a Worker secret (`wrangler secret put COINGECKO_API_KEY`).
+## Check a client change
 
-## Deploy Your Own Free Instance
+From the project root, with Node.js 22 or newer, run the following commands.
 
-```bash
+```sh
 node cloudflare-demo/scripts/sync-assets.mjs
-npx wrangler deploy --config cloudflare-demo/wrangler.jsonc
+npm test
+npm start
 ```
 
-> **Data Attribution**: Data powered by [CoinGecko](https://www.coingecko.com/en/api).
+The first command reads [the client](../public/), adds the edge bridge before the app module, and regenerates [the static bundle](src/static-assets.mjs). Make source changes in the client or bridge. The generated bundle gets replaced on the next sync.
+
+The local Node server serves the original client. To check Worker-specific behavior, exercise the Worker fetch handler as well. Verify the requested amount and slippage on the first slice, then compare the primary asset and comparison set in the replay. The Worker and Node paths can receive different market snapshots.
+
+All walkthroughs can run without a paid endpoint. Public data providers throttle requests independently. A missing pool or a delayed quote should remain visible as a limitation.
+
+[Data powered by CoinGecko](https://www.coingecko.com/en/api)

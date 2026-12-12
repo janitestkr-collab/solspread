@@ -184,13 +184,15 @@ export function runBacktestOnCandles(
   const isDaily = timeframe === 'day' || timeframe === '1d';
   const periodsPerYear = isDaily ? 365 : 24 * 365;
 
-  const positiveVols = candles
-    .map((c) => Number(c.volumeUsd || 0))
-    .filter((v) => Number.isFinite(v) && v > 0);
-  const medianVol = positiveVols.length > 0 ? computeMedian(positiveVols) : 100;
-
-  function computeFillSlippageBps(bar, tradeNotionalUsd) {
+  // Fill at the next open using only information available at the signal close.
+  // A rolling baseline avoids leaking the rest of the sample into earlier trades.
+  function computeFillSlippageBps(signalIndex, tradeNotionalUsd) {
     if (!useDynamicSlippage) return flatSlippageBps;
+    const bar = candles[signalIndex];
+    const volumes = candles.slice(Math.max(0, signalIndex - 29), signalIndex + 1)
+      .map((c) => Number(c.volumeUsd))
+      .filter((v) => Number.isFinite(v) && v > 0);
+    const medianVol = volumes.length ? computeMedian(volumes) : 100;
     const barVol = Number.isFinite(Number(bar?.volumeUsd)) ? Number(bar.volumeUsd) : 0;
     const volFactor = Math.sqrt(medianVol / Math.max(barVol, medianVol * 0.05, 100));
     const reserveImpactBps = (tradeNotionalUsd / (2 * Math.max(effectiveReserveUsd, 2500))) * 10000;
@@ -218,6 +220,35 @@ export function runBacktestOnCandles(
     const bar = candles[i];
 
     // Mark-to-market equity at bar close
+    // Close open position at final candle close for clean paper accounting (marked END_OF_WINDOW_MTM)
+    if (i === candles.length - 1 && units > 0) {
+      const lastBar = candles[candles.length - 1];
+      const grossProceeds = units * lastBar.close;
+      const exitSlipBps = computeFillSlippageBps(i, grossProceeds);
+      appliedSlippages.push(exitSlipBps);
+      const exitFrictionRate = (feeBps + exitSlipBps) / 10000;
+      const fillPrice = lastBar.close * (1 - exitFrictionRate);
+      const netProceeds = units * fillPrice;
+      totalFrictionUsd += grossProceeds - netProceeds;
+      const pnlUsd = netProceeds - entryEquity;
+      const pnlPct = (pnlUsd / entryEquity) * 100;
+      trades.push({
+        side: 'LONG',
+        entryTime,
+        exitTime: lastBar.iso,
+        entryPrice: roundNum(entryPrice, 8),
+        exitPrice: roundNum(fillPrice, 8),
+        entrySlippageBps: roundNum(entrySlippageBps, 2),
+        exitSlippageBps: roundNum(exitSlipBps, 2),
+        frictionRoundTripBps: roundNum(feeBps * 2 + entrySlippageBps + exitSlipBps, 1),
+        pnlUsd: roundNum(pnlUsd, 2),
+        pnlPct: roundNum(pnlPct, 2),
+        exitReason: 'END_OF_WINDOW_MTM'
+      });
+      cash = netProceeds;
+      units = 0;
+    }
+
     const equity = units > 0 ? cash + units * bar.close : cash;
     if (equity > peakEquity) peakEquity = equity;
     const ddPct = peakEquity > 0 ? ((peakEquity - equity) / peakEquity) * 100 : 0;
@@ -265,7 +296,8 @@ export function runBacktestOnCandles(
     const priorLow = Math.min(...priorCloses);
 
     const nextBar = candles[i + 1];
-    const execOpen = nextBar.open > 0 ? nextBar.open : nextBar.close;
+    const execOpen = Number(nextBar.open);
+    if (!Number.isFinite(execOpen) || execOpen <= 0) continue;
 
     let wantEnter = false;
     let wantExit = false;
@@ -299,11 +331,11 @@ export function runBacktestOnCandles(
     }
 
     if (wantEnter && cash > 0) {
-      const barSlipBps = computeFillSlippageBps(nextBar, cash);
+      const barSlipBps = computeFillSlippageBps(i, cash);
       appliedSlippages.push(barSlipBps);
       const entryFrictionRate = (feeBps + barSlipBps) / 10000;
       const fillPrice = execOpen * (1 + entryFrictionRate);
-      const frictionUsd = cash * entryFrictionRate;
+      const frictionUsd = cash - (cash / fillPrice) * execOpen;
       totalFrictionUsd += frictionUsd;
       units = cash / fillPrice;
       entryEquity = cash;
@@ -313,7 +345,7 @@ export function runBacktestOnCandles(
       cash = 0;
     } else if (wantExit && units > 0) {
       const grossProceeds = units * execOpen;
-      const exitSlipBps = computeFillSlippageBps(nextBar, grossProceeds);
+      const exitSlipBps = computeFillSlippageBps(i, grossProceeds);
       appliedSlippages.push(exitSlipBps);
       const exitFrictionRate = (feeBps + exitSlipBps) / 10000;
       const fillPrice = execOpen * (1 - exitFrictionRate);
@@ -343,36 +375,6 @@ export function runBacktestOnCandles(
     }
   }
 
-  // Close open position at final candle close for clean paper accounting (marked END_OF_WINDOW_MTM)
-  if (units > 0) {
-    const lastBar = candles[candles.length - 1];
-    const grossProceeds = units * lastBar.close;
-    const exitSlipBps = computeFillSlippageBps(lastBar, grossProceeds);
-    appliedSlippages.push(exitSlipBps);
-    const exitFrictionRate = (feeBps + exitSlipBps) / 10000;
-    const fillPrice = lastBar.close * (1 - exitFrictionRate);
-    const netProceeds = units * fillPrice;
-    totalFrictionUsd += grossProceeds - netProceeds;
-    const pnlUsd = netProceeds - entryEquity;
-    const pnlPct = (pnlUsd / entryEquity) * 100;
-    trades.push({
-      side: 'LONG',
-      entryTime,
-      exitTime: lastBar.iso,
-      entryPrice: roundNum(entryPrice, 8),
-      exitPrice: roundNum(fillPrice, 8),
-      entrySlippageBps: roundNum(entrySlippageBps, 2),
-      exitSlippageBps: roundNum(exitSlipBps, 2),
-      frictionRoundTripBps: roundNum(feeBps * 2 + entrySlippageBps + exitSlipBps, 1),
-      pnlUsd: roundNum(pnlUsd, 2),
-      pnlPct: roundNum(pnlPct, 2),
-      exitReason: 'END_OF_WINDOW_MTM'
-    });
-    cash = netProceeds;
-    units = 0;
-    equityCurve[equityCurve.length - 1].equityUsd = roundNum(cash, 2);
-  }
-
   const finalEquityUsd = cash;
   const totalReturnPct = ((finalEquityUsd - initialCapitalUsd) / initialCapitalUsd) * 100;
   const lastClose = candles[candles.length - 1].close;
@@ -392,7 +394,7 @@ export function runBacktestOnCandles(
     appliedSlippages.length > 0
       ? appliedSlippages.reduce((a, b) => a + b, 0) / appliedSlippages.length
       : useDynamicSlippage
-        ? computeFillSlippageBps(candles[candles.length - 1], initialCapitalUsd)
+        ? computeFillSlippageBps(candles.length - 1, initialCapitalUsd)
         : flatSlippageBps;
   const maxDynamicSlippageBps =
     appliedSlippages.length > 0 ? Math.max(...appliedSlippages) : avgDynamicSlippageBps;
@@ -539,7 +541,7 @@ function buildAlignedCohortPortfolio(poolRuns, primaryCurve, { initialCapitalUsd
   };
 }
 
-function resolveWindowConfig({ days, hours }) {
+export function resolveWindowConfig({ days, hours }) {
   const hasDays = days !== null && days !== undefined && days !== '' && Number.isFinite(Number(days));
   const hasHours = hours !== null && hours !== undefined && hours !== '' && Number.isFinite(Number(hours));
 
@@ -597,13 +599,24 @@ function resolveWindowConfig({ days, hours }) {
   };
 }
 
+// GeckoTerminal timestamps mark the start of each bar. Never settle or trade a partial bar.
+export function closedCandleWindow(parsed, timeframe, limit, asOfSec = Date.now() / 1000, reference = null) {
+  const period = timeframe === 'day' ? 86400 : 3600;
+  const from = reference?.[0]?.ts ?? -Infinity;
+  const to = reference?.at(-1)?.ts ?? Infinity;
+  const candles = parsed.candles
+    .filter(c => c.ts >= from && c.ts <= to && c.ts + period <= asOfSec)
+    .slice(-limit);
+  return { ...parsed, candles, candleCount: candles.length };
+}
+
 /**
- * 90~180d Survivorship-Bias-Free Paper Backtester:
+ * Paper backtest with an optional selected-pool comparison:
  * - Pulls real CoinGecko Onchain OHLCV (90/180d daily or 7d hourly) for the target Solana DEX pool.
  * - Seeds base slippage directly from live Jupiter quote impact, then applies dynamic reserve &
  *   volume-proportional slippage on every fill.
  * - Runs the identical strategy across a real depleted/illiquid Solana cohort (SBR, PORT, STEP)
- *   to measure the exact Survivorship Bias Gap (liveOnly vs survivorshipFree equal-weighted portfolio).
+ *   to compare returns (liveOnly vs survivorshipFree equal-weighted portfolio).
  */
 export async function runLivePaperBacktest({
   token = 'JUP',
@@ -641,9 +654,10 @@ export async function runLivePaperBacktest({
 
   const [ohlcvRes, jupSeed] = await Promise.all([
     getOnchainPoolOhlcv(ctx.primaryPool.address, {
+      token: ctx.primaryPool.isTargetBase ? 'base' : 'quote',
       timeframe: win.timeframe,
       aggregate: 1,
-      limit: win.limit
+      limit: win.limit + 1
     }),
     effectiveSlippageBps == null
       ? simulateRoundTripExecution({
@@ -664,7 +678,11 @@ export async function runLivePaperBacktest({
     }
   }
 
-  const parsed = computeHourlyVolatilityFromOhlcv(ohlcvRes.data);
+  const asOfSec = Date.now() / 1000;
+  const parsed = closedCandleWindow(computeHourlyVolatilityFromOhlcv(ohlcvRes.data), win.timeframe, win.limit, asOfSec);
+  if (parsed.candles.length < 10) {
+    throw Object.assign(new Error('Too few closed candles for this period.'), { statusCode: 422 });
+  }
   const defaultLookback = isDaily ? 10 : 12;
   const requestedLookback =
     lookback != null && Number.isFinite(Number(lookback)) ? Number(lookback) : defaultLookback;
@@ -681,7 +699,7 @@ export async function runLivePaperBacktest({
     exitZ: Number.isFinite(Number(exitZ)) ? Number(exitZ) : 0,
     maxAnnualVolPct: Number(maxAnnualVolPct) || 180,
     stopLossBps: Number(stopLossBps) || 350,
-    feeBps: Number(feeBps) || 25,
+    feeBps: Number(feeBps ?? 25),
     slippageBps: effectiveSlippageBps,
     baseSlippageBps: effectiveSlippageBps,
     dynamicSlippage: useDynamic,
@@ -727,9 +745,9 @@ export async function runLivePaperBacktest({
         const res = await getOnchainPoolOhlcv(pool.address, {
           timeframe: win.timeframe,
           aggregate: 1,
-          limit: win.limit
+          limit: win.limit + 1
         });
-        const depParsed = computeHourlyVolatilityFromOhlcv(res.data);
+        const depParsed = closedCandleWindow(computeHourlyVolatilityFromOhlcv(res.data), win.timeframe, win.limit, asOfSec, parsed.candles);
         const minNeeded = Math.max(safeLookback + 3, 10);
         if (depParsed.candles.length < minNeeded) return null;
 
@@ -840,8 +858,8 @@ export async function runLivePaperBacktest({
     benchmarkSurvivorshipGapPct,
     interpretation:
       depletedRuns.length > 0
-        ? `Live-only ${ctx.token.symbol} returned ${liveResult.metrics.totalReturnPct}% vs ${survivorshipPortfolio.metrics.totalReturnPct}% across the survivorship-free cohort (${allPoolRuns.length} real pools incl. ${depletedRuns.map((d) => d.symbol).join(', ')}) — a ${survivorshipBiasGapPct >= 0 ? '+' : ''}${survivorshipBiasGapPct}% survivorship bias gap.`
-        : 'Live-only mode selected (depleted Solana pools omitted by request).',
+        ? `Live-only ${ctx.token.symbol} returned ${liveResult.metrics.totalReturnPct}% vs ${survivorshipPortfolio.metrics.totalReturnPct}% across this selected comparison (${allPoolRuns.length} real pools incl. ${depletedRuns.map((d) => d.symbol).join(', ')}) with a ${survivorshipBiasGapPct >= 0 ? '+' : ''}${survivorshipBiasGapPct} percentage point return gap.`
+        : normalizedCohort === 'live-only' ? 'Live-only mode selected.' : 'No comparable depleted pools returned.',
     liveOnly: {
       metrics: liveResult.metrics,
       equityCurve: liveResult.equityCurve

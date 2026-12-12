@@ -18,6 +18,11 @@ const state = {
   leaderboardReport: null,
   radarTopSymbol: 'DRIFT',
   radarLoaded: false,
+  radarReqSeq: 0,
+  simulationAt: 0,
+  quoteExpiry: null,
+  simulatedInput: null,
+  signing: false,
 
   // Stage 2: Cliff & TWAP Slicer
   slicerToken: 'DRIFT',
@@ -145,7 +150,8 @@ function fmtBpsTick(val, includeUnit = false) {
 }
 
 function fmtBpsBar(val) {
-  const n = Math.abs(Number(val) || 0);
+  if (val == null || !Number.isFinite(Number(val))) return '—';
+  const n = Math.abs(Number(val));
   if (n >= 100) return `${Math.round(n).toLocaleString('en-US')} bps`;
   return `${n.toFixed(1)} bps`;
 }
@@ -194,7 +200,25 @@ function updateScrollCueState(el, cueEl) {
 
 function refreshScrollCues() {
   document.querySelectorAll('.table-wrap').forEach((wrap) => {
-    if (!wrap.hasAttribute('tabindex')) wrap.setAttribute('tabindex', '0');
+    const table = wrap.querySelector('table');
+    if (table) {
+      const headers = Array.from(table.querySelectorAll('thead th'), th => th.textContent.trim());
+      table.querySelectorAll('tbody tr').forEach(row => {
+        Array.from(row.cells).forEach((cell, index) => {
+          if (cell.colSpan === 1 && headers[index]) cell.dataset.label = headers[index];
+        });
+        if (row.dataset.handoffToken && !row.hasAttribute('tabindex')) {
+          row.tabIndex = 0;
+          row.addEventListener('keydown', event => {
+            if (event.target === row && ['Enter', ' '].includes(event.key)) {
+              event.preventDefault();
+              row.click();
+            }
+          });
+        }
+      });
+    }
+    wrap.tabIndex = wrap.scrollWidth > wrap.clientWidth + 1 ? 0 : -1;
     let cue = wrap.previousElementSibling;
     if (!cue || !cue.classList.contains('table-scroll-cue')) {
       cue = document.createElement('div');
@@ -240,21 +264,9 @@ function fmtTimeAgo(isoOrSec) {
   return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
-function animateNumber(el, targetValue, formatter, durationMs = 340) {
-  if (!el) return;
-  if (!Number.isFinite(targetValue) || prefersReducedMotion()) {
-    el.textContent = formatter(targetValue);
-    return;
-  }
-  const start = performance.now();
-  const from = 0;
-  function tick(now) {
-    const t = Math.min(1, (now - start) / durationMs);
-    const eased = 1 - Math.pow(1 - t, 3);
-    el.textContent = formatter(from + (targetValue - from) * eased);
-    if (t < 1) requestAnimationFrame(tick);
-  }
-  requestAnimationFrame(tick);
+function animateNumber(el, targetValue, formatter) {
+  // Display the actual observation immediately, including while requests race.
+  if (el) el.textContent = Number.isFinite(targetValue) ? formatter(targetValue) : '—';
 }
 
 let noticeTimer = null;
@@ -310,11 +322,15 @@ function hydrateSlotFromPayload(payload) {
 }
 
 async function fetchJson(url, opts = {}) {
-  const res = await fetch(url, opts);
-  const data = await res.json().catch(() => ({}));
+  const signal = opts.signal || AbortSignal.timeout(url.startsWith('/api/backtest') ? 85000 : 36000);
+  const res = await fetch(url, { ...opts, signal });
+  const data = await res.json().catch(() => null);
+  if (res.ok && (!data || typeof data !== 'object')) throw new Error('No market data returned. Refresh to retry.');
   hydrateSlotFromPayload(data);
   if (!res.ok) {
-    const msg = data?.error || data?.message || `HTTP ${res.status} on ${url}`;
+    const msg = [429, 503].includes(res.status)
+      ? `Data source busy. Retry in ${Number(res.headers.get('Retry-After')) || 30}s.`
+      : data?.error || data?.message || `Request failed (${res.status}).`;
     const err = new Error(msg);
     err.status = res.status;
     err.payload = data;
@@ -326,7 +342,8 @@ async function fetchJson(url, opts = {}) {
 function downloadCsv(filename, headers, rows) {
   const escapeCell = (v) => {
     if (v === null || v === undefined) return '';
-    const s = String(v);
+    const raw = String(v);
+    const s = typeof v === 'string' && /^[\s]*[=+@-]/.test(raw) && !Number.isFinite(Number(raw)) ? "'" + raw : raw;
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines = [headers.map(escapeCell).join(',')];
@@ -374,6 +391,7 @@ async function handleConnectWallet() {
     }
     state.walletPubkey = null;
     state.walletProvider = null;
+    clearSimulation('Wallet disconnected. Run a new simulation.');
     btn?.classList.remove('connected');
     if (label) label.textContent = 'Connect Phantom';
     updateSignButtonState();
@@ -402,6 +420,18 @@ async function handleConnectWallet() {
     if (!pubkey) throw new Error('Wallet did not return a public key.');
     state.walletPubkey = pubkey;
     state.walletProvider = provider;
+    clearSimulation('Wallet connected. Run a simulation with this account.');
+    const changed = next => {
+      if (state.walletProvider !== provider || state.walletPubkey !== pubkey) return;
+      if (next?.toString() === pubkey) return;
+      state.walletPubkey = null;
+      state.walletProvider = null;
+      btn?.classList.remove('connected');
+      if (label) label.textContent = 'Connect Phantom';
+      clearSimulation('Wallet changed. Reconnect and run a new simulation.');
+    };
+    provider.on?.('accountChanged', changed);
+    provider.on?.('disconnect', () => changed(null));
     btn?.classList.add('connected');
     if (label) label.textContent = shortAddr(pubkey);
     updateSignButtonState();
@@ -411,26 +441,58 @@ async function handleConnectWallet() {
   }
 }
 
+function orderInputsValid() {
+  const amount = $('sim-amount');
+  const slip = $('sim-slippage');
+  return Boolean($('sim-token').value && amount.value && slip.value &&
+    amount.validity.valid && slip.validity.valid && /^\d+(?:\.\d{1,2})?$/.test(amount.value) &&
+    /^\d+$/.test(slip.value));
+}
+
+function canReviewQuote() {
+  const r = state.simReport;
+  const wallet = state.walletProvider?.publicKey?.toString?.();
+  const asset = $('sim-token').value;
+  return Boolean(!state.signing && orderInputsValid() && state.walletPubkey &&
+    wallet === state.walletPubkey && wallet === r?.userPublicKey &&
+    r.walletSource === 'USER_SUPPLIED' && r.ok && r.simulation?.passed &&
+    r.safetyVerdict === 'SIMULATION_PASSED' && r.swapTransaction &&
+    r.amountUsd === Number($('sim-amount').value) && r.slippageBps === Number($('sim-slippage').value) &&
+    state.simulatedInput === asset && (r.token?.mint === asset || r.token?.symbol?.toLowerCase() === asset.toLowerCase()) &&
+    r.quote?.inAmount != null && Number(r.quote.inAmount) === Math.round(r.amountUsd * 1e6) &&
+    Date.now() >= state.simulationAt && Date.now() - state.simulationAt < 30000);
+}
+
+function clearSimulation(message) {
+  state.simReqSeq++;
+  state.blinkReqSeq++;
+  state.simReport = state.blinkGetReport = state.blinkPostReport = state.simulatedInput = null;
+  state.simulationAt = 0;
+  clearTimeout(state.quoteExpiry);
+  $('btn-run-sim').disabled = false;
+  $('sim-receipt').className = 'sim-receipt';
+  $('sim-receipt').textContent = message;
+  $('blink-preview').textContent = 'Preview updates with the next simulation.';
+  $('blink-verify-status').textContent = 'Not checked';
+  $('btn-copy-blink').disabled = $('btn-verify-blink-post').disabled = !orderInputsValid();
+  renderExecuteHero();
+  updateSignButtonState();
+  if (state.drawerOpen) renderInspectorBody();
+}
+
 function updateSignButtonState() {
   const btn = $('btn-sign-phantom');
   if (!btn) return;
-  if (!state.walletPubkey) {
-    btn.disabled = false;
-    btn.textContent = 'Connect & Sign in Phantom';
-    btn.title = 'Connect Phantom or Solflare to review and sign client-side';
-    return;
-  }
-  const canSign = Boolean(state.simReport?.swapTransaction);
-  btn.disabled = !canSign;
-  btn.textContent = 'Sign in Phantom';
-  btn.title = 'Sign unsigned Jupiter transaction in your connected wallet (never auto-broadcast without wallet approval)';
+  const ready = canReviewQuote();
+  btn.disabled = Boolean(state.walletPubkey && !ready);
+  btn.textContent = !state.walletPubkey ? 'Connect wallet' : ready ? 'Review in wallet' : 'New simulation needed';
+  btn.title = ready ? 'Review the current unsigned swap. Your wallet controls signing.' : 'Connect and simulate this order first.';
 }
 
-// =========================================================================
-// STAGE NAVIGATION & HANDOFFS
-// =========================================================================
 function setActiveStage(stageName, opts = {}) {
   state.activeStage = stageName;
+  const nextHash = '#' + stageName;
+  if (location.hash !== nextHash) history.replaceState(null, '', nextHash);
   let activeTab = null;
   document.querySelectorAll('.stage-tab').forEach((tab) => {
     const isAct = tab.dataset.stage === stageName;
@@ -466,6 +528,7 @@ function setActiveStage(stageName, opts = {}) {
 
 function handoffToSlicer(tokenSymbol, orderSizeUsd = null) {
   state.slicerToken = tokenSymbol || 'DRIFT';
+  $('slicer-mint-input').value = '';
   if (orderSizeUsd != null && Number.isFinite(Number(orderSizeUsd))) {
     state.slicerSizeUsd = Number(orderSizeUsd);
   }
@@ -475,7 +538,7 @@ function handoffToSlicer(tokenSymbol, orderSizeUsd = null) {
 
 function handoffToExecute(tokenSymbol, sliceSizeUsd) {
   state.simToken = tokenSymbol || 'JUP';
-  state.simAmountUsd = Math.max(5, Math.round(Number(sliceSizeUsd) || 250));
+  state.simAmountUsd = Number(sliceSizeUsd);
   syncExecuteControlsUI();
   state.executeLoaded = true;
   setActiveStage('execute', { force: false });
@@ -487,32 +550,50 @@ function handoffToExecute(tokenSymbol, sliceSizeUsd) {
 // =========================================================================
 async function loadStageRadar() {
   state.radarLoaded = true;
-  const [rwaRes, perpRes] = await Promise.allSettled([
-    fetchJson(`/api/rwa-scanner?notional=${encodeURIComponent(state.rwaNotional)}`),
-    fetchJson(`/api/perp-basis?notional=${encodeURIComponent(state.rwaNotional)}&holdDays=30`)
-  ]);
-
-  if (rwaRes.status === 'fulfilled') {
-    state.rwaReport = rwaRes.value;
-    renderRwaCard(rwaRes.value);
-  } else {
-    $('rwa-tbody').innerHTML = `<tr><td colspan="5" class="text-muted">Live RWA scanner temporarily unavailable (${esc(rwaRes.reason?.message)}). Click Refresh to retry.</td></tr>`;
-  }
-
-  if (perpRes.status === 'fulfilled') {
-    state.perpReport = perpRes.value;
-    renderPerpCard(perpRes.value);
-  } else {
-    $('perp-chart-box').innerHTML = `<div class="empty-note">Live Perp Basis monitor temporarily unavailable (${esc(perpRes.reason?.message)}).</div>`;
-    $('perp-tbody').innerHTML = `<tr><td colspan="6" class="text-muted">Click Refresh to retry.</td></tr>`;
-  }
-
-  renderRadarHero();
+  const seq = ++state.radarReqSeq;
+  const notional = state.rwaNotional;
+  state.rwaReport = state.perpReport = null;
+  $('perp-foot-meta').textContent = '';
+  $('hero-rwa-val').textContent = $('hero-perp-val').textContent = '—';
+  $('hero-rwa-sub').textContent = $('hero-perp-sub').textContent = 'Updating…';
+  $('radar-hero-headline').textContent = `Comparing quotes for ${fmtUsd(notional, 0)}…`;
+  $('rwa-session-time').textContent = $('rwa-foot-meta').textContent = '';
+  $('rwa-session-pill').textContent = 'Checking session';
+  $('btn-radar-handoff').disabled = true;
+  $('btn-csv-rwa').disabled = $('btn-csv-perp').disabled = true;
+  $('perp-chart-box').innerHTML = '<div class="skel-chart"></div>';
+  const loading = count => `<tr><td colspan="${count}"><div class="skel-row"></div></td></tr>`.repeat(3);
+  $('rwa-tbody').innerHTML = loading(5);
+  $('perp-tbody').innerHTML = loading(6);
+  const load = async kind => {
+    const rwa = kind === 'rwa';
+    const path = rwa ? 'rwa-scanner' : 'perp-basis';
+    try {
+      const report = await fetchJson(`/api/${path}?notional=${notional}${rwa ? '' : '&holdDays=30'}`);
+      if (seq !== state.radarReqSeq) return;
+      const items = rwa ? report.items : report.pairs;
+      if (!Array.isArray(items) || !items.length) throw new Error('No matching quotes.');
+      if (rwa) renderRwaCard(report);
+      else renderPerpCard(report);
+      state[kind + 'Report'] = report;
+      $('btn-csv-' + kind).disabled = false;
+    } catch (err) {
+      if (seq !== state.radarReqSeq) return;
+      if (!rwa) $('perp-chart-box').textContent = '';
+      $(kind + '-tbody').innerHTML = `<tr><td colspan="${rwa ? 5 : 6}">${esc(err.message)} Click Refresh to retry.</td></tr>`;
+    }
+    if (seq === state.radarReqSeq) renderRadarHero();
+  };
+  await Promise.all([load('rwa'), load('perp')]);
+  if (seq !== state.radarReqSeq) return;
+  if (!state.rwaReport) $('hero-rwa-sub').textContent = 'No current quote';
+  if (!state.perpReport) $('hero-perp-sub').textContent = 'No current funding data';
+  if (!state.rwaReport && !state.perpReport) $('radar-hero-headline').textContent = 'Market data unavailable. Refresh to retry.';
   if (state.drawerOpen) renderInspectorBody();
 }
 
 function formatSessionBadge(session) {
-  if (!session) return { text: 'Solana 24/7 Live', cls: 'session-pill' };
+  if (!session) return { text: 'Session unavailable', cls: 'session-pill' };
   switch (session.code) {
     case 'REGULAR_OPEN':
       return { text: 'NYSE Regular Open', cls: 'session-pill is-open' };
@@ -539,11 +620,11 @@ function renderRadarHero() {
   }
   const timeEl = $('rwa-session-time');
   if (timeEl) {
-    timeEl.textContent = rwa?.session?.nyTimeFormatted || new Date().toUTCString().slice(0, 22);
+    timeEl.textContent = rwa?.session?.nyTimeFormatted || '';
   }
 
-  const topRwa = rwa?.summary?.bestOpportunity || rwa?.items?.[0] || null;
-  const topPerp = perp?.summary?.bestCarryPair || null;
+  const topRwa = [rwa?.summary?.bestOpportunity, ...(rwa?.items || [])].find(r => r?.routable && r.headlinePremiumBps != null && Number.isFinite(Number(r.headlinePremiumBps))) || null;
+  const topPerp = perp?.summary?.bestCarryPair?.netCarryAprPct != null ? perp.summary.bestCarryPair : null;
   state.radarTopSymbol = topRwa?.symbol || 'DRIFT';
 
   const rwaValEl = $('hero-rwa-val');
@@ -588,10 +669,11 @@ function renderRadarHero() {
     }
     headlineEl.textContent = parts.length
       ? `${parts.join(' · ')}.`
-      : 'Live Solana xStocks parity & cross-venue perpetual funding carry ready.';
+      : 'Waiting for usable quotes.';
   }
 
   const handoffBtn = $('btn-radar-handoff');
+  if (handoffBtn) handoffBtn.disabled = !topRwa?.symbol;
   if (handoffBtn && topRwa?.symbol) {
     const labelSpan = handoffBtn.querySelector('span');
     if (labelSpan) labelSpan.textContent = `Slice ${topRwa.symbol}`;
@@ -687,6 +769,10 @@ function renderRwaCard(report) {
 }
 
 function renderPerpCard(report) {
+  const venues = report?.sources?.exchangesLoaded;
+  const cached = report?.sources?.staleExchanges?.length;
+  $('perp-foot-meta').textContent = Array.isArray(venues)
+    ? venues.length + '/3 venues' + (cached ? ' · ' + cached + ' delayed' : '') : '';
   const pairs = Array.isArray(report?.pairs) ? report.pairs : [];
   const topPairs = pairs.slice(0, 6);
   renderPerpSvgChart(topPairs);
@@ -797,7 +883,7 @@ function renderPerpSvgChart(pairs) {
       svg += `<rect x="${nx.toFixed(1)}" y="${y + 10.5}" width="${nw.toFixed(1)}" height="12.5" rx="2" fill="${netColor}" />`;
     }
     if (isCappedNeg) {
-      svg += `<text x="${(padLeft + 6).toFixed(1)}" y="${(y + 20.5).toFixed(1)}" fill="#fff1f2" font-size="11.5" font-weight="700" font-family="var(--font-mono)">◀ capped</text>`;
+      svg += `<text x="${(padLeft + 6).toFixed(1)}" y="${(y + 20.5).toFixed(1)}" fill="#fff1f2" font-size="12" font-weight="700" font-family="var(--font-mono)">◀ capped</text>`;
     }
     svg += `<text x="${W - 6}" y="${(y + 18.5).toFixed(1)}" text-anchor="end" fill="${netColor}" font-size="12.5" font-weight="700" font-family="var(--font-mono)">${isUnroutable ? 'CLIFF' : `${r.net > 0 ? '+' : ''}${r.net.toFixed(1)}%`}</text>`;
   });
@@ -884,13 +970,29 @@ function syncSlicerControlsUI() {
   });
 }
 
+function clearSlicePlan(message) {
+  ++state.slicerReqSeq;
+  state.slicerReport = state.stressReport = null;
+  $('btn-slicer-handoff').disabled = true;
+  $('btn-slicer-handoff').querySelector('span').textContent = 'Awaiting quote';
+  $('slicer-headline').textContent = message;
+  $('slicer-verdict-badge').textContent = 'Pending';
+  $('slicer-verdict-badge').className = 'verdict-badge';
+  for (const part of ['single-val', 'single-sub', 'rec-val', 'rec-sub']) $('slicer-' + part).textContent = '—';
+  $('schedule-summary').textContent = message;
+  $('schedule-venue-pill').textContent = '';
+  $('stress-chart-box').textContent = $('twap-chart-box').textContent = message;
+  renderLadderDisclosure();
+}
+
 async function loadStageSlicer() {
+  clearSlicePlan('Comparing available routes…');
   state.slicerLoaded = true;
   const reqSeq = ++state.slicerReqSeq;
   syncSlicerControlsUI();
 
   const qs = `token=${encodeURIComponent(state.slicerToken)}&size=${encodeURIComponent(state.slicerSizeUsd)}&maxImpactBps=${encodeURIComponent(state.slicerMaxImpactBps)}`;
-  $('slicer-verdict-badge').textContent = 'ANALYZING…';
+  $('slicer-verdict-badge').textContent = 'Comparing…';
   $('slicer-verdict-badge').className = 'verdict-badge';
   $('slicer-token-meta').textContent = `${state.slicerToken} · ${fmtUsd(state.slicerSizeUsd, 0)} Order · ${state.slicerMaxImpactBps} bps Guardrail`;
   $('stress-chart-box').innerHTML = '<div class="skel-chart"></div>';
@@ -906,7 +1008,9 @@ async function loadStageSlicer() {
     state.slicerReport = slicerRes.value;
     renderSlicerHeroAndBars(slicerRes.value);
   } else {
-    $('slicer-headline').textContent = `Unable to compute TWAP slice plan: ${slicerRes.reason?.message}`;
+    $('slicer-verdict-badge').textContent = 'No quote';
+    $('slicer-headline').textContent = 'Could not price this plan. Check the token and retry.';
+    $('schedule-summary').textContent = 'No current schedule.';
     $('twap-chart-box').innerHTML = `<div class="empty-note">${esc(slicerRes.reason?.message)}</div>`;
   }
 
@@ -931,45 +1035,28 @@ function renderSlicerHeroAndBars(report) {
   const sym = report.token?.symbol || state.slicerToken;
   const totalUsd = report.parameters?.totalSizeUsd ?? state.slicerSizeUsd;
   const guardBps = Number(report.parameters?.maxImpactBps ?? state.slicerMaxImpactBps ?? 50);
-  const recImpact = rec != null ? Math.abs(rec.buyImpactBps ?? 0) : null;
-  const meetsGuard = rec != null && recImpact <= guardBps;
+  const recImpact = rec?.buyImpactBps == null ? null : Math.abs(rec.buyImpactBps);
+  const meetsGuard = rec?.meetsImpactTarget === true && Number.isFinite(recImpact) && recImpact <= guardBps;
 
   hero.classList.toggle('hero-cliff', Boolean(h.cliffAvoided));
   $('slicer-token-meta').textContent = `${sym} · ${fmtUsd(totalUsd, 0)} Order · ${guardBps} bps Guardrail`;
 
-  if (h.status === 'CLIFF_AVOIDED') {
-    if (meetsGuard) {
-      badge.textContent = 'CLIFF AVOIDED · SAFE TWAP';
-      badge.className = 'verdict-badge badge-emerald';
-    } else {
-      badge.textContent = `CLIFF AVOIDED · EXCEEDS ${guardBps} BPS GUARDRAIL`;
-      badge.className = 'verdict-badge badge-amber';
-    }
-  } else if (h.status === 'TWAP_RECOMMENDED') {
-    if (meetsGuard) {
-      badge.textContent = 'TWAP SLICING RECOMMENDED';
-      badge.className = 'verdict-badge badge-emerald';
-    } else {
-      badge.textContent = `BEST ROUTABLE · EXCEEDS ${guardBps} BPS GUARDRAIL`;
-      badge.className = 'verdict-badge badge-amber';
-    }
-  } else if (h.status === 'SINGLE_SHOT_OPTIMAL') {
-    badge.textContent = 'SINGLE-SHOT OPTIMAL';
-    badge.className = 'verdict-badge badge-emerald';
-  } else {
-    badge.textContent = 'UNROUTABLE LIQUIDITY';
+  if (!rec || !rec.routable) {
+    const paused = report.candidates?.some(c => c.reason === 'RATE_LIMITED' || c.reason === 'QUOTE_MISMATCH');
+    badge.textContent = paused ? 'Quotes pending' : 'No route';
     badge.className = 'verdict-badge badge-rose';
-  }
-
-  // Crisp 1-line takeaway without repeating right-hand metric numbers
-  if (h.status === 'CLIFF_AVOIDED' && rec) {
-    headline.textContent = `Single-shot ${fmtUsd(totalUsd, 0)} ${sym} hits a liquidity cliff — ${rec.slices}-tranche TWAP restores execution.`;
-  } else if (h.status === 'TWAP_RECOMMENDED' && rec) {
-    headline.textContent = `Splitting ${fmtUsd(totalUsd, 0)} ${sym} into ${rec.slices} TWAP tranches lowers execution impact vs single-shot.`;
-  } else if (h.status === 'SINGLE_SHOT_OPTIMAL') {
-    headline.textContent = `Single-shot ${fmtUsd(totalUsd, 0)} ${sym} clears the ${guardBps} bps guardrail without slicing.`;
+    headline.textContent = paused ? 'Quotes are unavailable. Refresh in a moment to compare order sizes.'
+      : `No Jupiter route for ${fmtUsd(totalUsd, 2)} of ${sym}. Try a smaller order.`;
+  } else if (!meetsGuard) {
+    badge.textContent = `Above ${guardBps} bps limit`;
+    badge.className = 'verdict-badge badge-amber';
+    headline.textContent = 'No split meets your impact limit. Reduce the order before simulating.';
   } else {
-    headline.textContent = `${fmtUsd(totalUsd, 0)} ${sym} exceeds available Jupiter liquidity — reduce order size.`;
+    badge.textContent = rec.slices === 1 ? 'One order' : 'Split order';
+    badge.className = 'verdict-badge badge-emerald';
+    headline.textContent = rec.slices === 1
+      ? `One ${fmtUsd(totalUsd, 2)} order for ${sym} is within your ${guardBps} bps limit.`
+      : `${rec.slices} smaller orders for ${sym} fit the ${guardBps} bps limit at current quotes.`;
   }
 
   const singleEl = $('slicer-single-val');
@@ -988,12 +1075,14 @@ function renderSlicerHeroAndBars(report) {
   const recSub = $('slicer-rec-sub');
   const handoffBtn = $('btn-slicer-handoff');
   if (rec) {
-    recEl.textContent = `${rec.slices} × ${fmtUsd(rec.sliceSizeUsd, 0)}`;
+    const firstSize = report.schedule?.[0]?.sizeUsd ?? rec.sliceSizeUsd;
+    const uneven = report.schedule?.some(slice => slice.sizeUsd !== firstSize);
+    recEl.textContent = uneven ? `${rec.slices} orders · ${fmtUsd(totalUsd, 2)}` : `${rec.slices} × ${fmtUsd(firstSize, 2)}`;
     recEl.className = `metric-value mono ${meetsGuard ? 'text-emerald' : 'text-amber'}`;
     recSub.textContent = `${fmtBpsBar(recImpact)} · ${fmtUsd(rec.totalExecutionCostUsd, 2)} total`;
     if (handoffBtn) {
-      handoffBtn.disabled = false;
-      handoffBtn.querySelector('span').textContent = `Simulate ${fmtUsd(rec.sliceSizeUsd, 0)} ${sym} Slice`;
+      handoffBtn.disabled = !meetsGuard;
+      handoffBtn.querySelector('span').textContent = meetsGuard ? `Simulate ${fmtUsd(firstSize, 2)}` : 'Over your limit';
     }
   } else {
     recEl.textContent = 'No Route';
@@ -1017,7 +1106,7 @@ function renderTwapBarsSvg(report, meetsGuard = true) {
   const optSwatch = $('leg-twap-opt-swatch');
   const optLabel = $('leg-twap-opt-label');
   if (optSwatch) optSwatch.className = `swatch ${meetsGuard ? 'swatch-emerald' : 'swatch-amber'}`;
-  if (optLabel) optLabel.textContent = meetsGuard ? 'Safe Optimal Slice' : 'Best Routable (> Guardrail)';
+  if (optLabel) optLabel.textContent = meetsGuard ? 'Lowest cost within limit' : 'Lowest cost over limit';
 
   const recSlices = report.recommended?.slices ?? null;
   const W = 600;
@@ -1060,11 +1149,11 @@ function renderTwapBarsSvg(report, meetsGuard = true) {
     const bx = cx - barW / 2;
     const isRec = recSlices != null && c.slices === recSlices;
 
-    if (!c.routable) {
+    if (!c.routable || c.buyImpactBps == null) {
       const topY = pad.top + 8;
       const bh = pad.top + plotH - topY;
       svg += `<rect x="${bx.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="rgba(244,63,94,0.16)" stroke="#f43f5e" stroke-dasharray="4 3" stroke-width="1.3" />`;
-      svg += `<text x="${cx.toFixed(1)}" y="${(topY - 7).toFixed(1)}" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700" font-family="var(--font-mono)">CLIFF</text>`;
+      svg += `<text x="${cx.toFixed(1)}" y="${(topY - 7).toFixed(1)}" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700" font-family="var(--font-mono)">N/A</text>`;
     } else {
       const imp = Math.abs(c.buyImpactBps ?? 0);
       const topY = Math.min(pad.top + plotH - 6, yOf(imp));
@@ -1076,10 +1165,10 @@ function renderTwapBarsSvg(report, meetsGuard = true) {
       svg += `<rect x="${bx.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="${fill}" stroke="${stroke}" stroke-width="${isRec ? '1.6' : '1'}" />`;
       svg += `<text x="${cx.toFixed(1)}" y="${(topY - 7).toFixed(1)}" text-anchor="middle" fill="${valFill}" font-size="12" font-weight="700" font-family="var(--font-mono)">${fmtBpsBar(imp)}</text>`;
       if (isRec) {
-        const tagText = meetsGuard ? 'SAFE OPTIMAL' : 'BEST ROUTABLE';
+        const tagText = meetsGuard ? 'IN LIMIT' : 'OVER LIMIT';
         const tagColor = meetsGuard ? '#10b981' : '#f59e0b';
         const tagX = Math.max(pad.left + 48, Math.min(W - pad.right - 48, cx));
-        svg += `<text x="${tagX.toFixed(1)}" y="${Math.max(14, topY - 23).toFixed(1)}" text-anchor="middle" fill="${tagColor}" font-size="11.5" font-weight="800" font-family="var(--font-mono)">${tagText}</text>`;
+        svg += `<text x="${tagX.toFixed(1)}" y="${Math.max(14, topY - 23).toFixed(1)}" text-anchor="middle" fill="${tagColor}" font-size="12" font-weight="800" font-family="var(--font-mono)">${tagText}</text>`;
       }
     }
 
@@ -1245,7 +1334,7 @@ function renderScheduleStrip(report) {
   const endOffset = schedule[schedule.length - 1]?.offsetLabel || 'T+0s';
   const gasStr = rec.totalTxFeesUsd != null ? fmtUsd(rec.totalTxFeesUsd, 2) : fmtUsd(schedule.length * 0.0025, 2);
   if (summary) {
-    summary.textContent = `${schedule.length} × ${fmtUsd(rec.sliceSizeUsd, 0)} every ${report.parameters?.intervalSec || 30}s (T+0s → ${endOffset}) · Est. Gas ${gasStr}`;
+    summary.textContent = `${rec.meetsImpactTarget ? 'Plan' : 'Over-limit example'} · ${schedule.length} order(s), total ${fmtUsd(schedule.reduce((sum, item) => sum + item.sizeUsd, 0), 2)} · interval ${report.parameters?.intervalSec || 30}s (T+0s → ${endOffset}) · Est. Gas ${gasStr}`;
   }
   if (venuePill) {
     venuePill.textContent = `Route: ${rec.buyVenues || 'Jupiter Aggregator'}`;
@@ -1256,7 +1345,7 @@ function renderLadderDisclosure() {
   const body = $('ladder-body');
   const curve = state.stressReport?.curve || [];
   const cands = state.slicerReport?.candidates || [];
-  if (!curve.length && !cands.length) return;
+  if (!curve.length && !cands.length) { body.textContent = 'No current quotes.'; return; }
 
   let html = '';
   if (cands.length) {
@@ -1279,7 +1368,7 @@ function renderLadderDisclosure() {
               (c) => `<tr>
                 <td class="mono"><strong>${c.slices}×</strong></td>
                 <td class="num">${fmtUsd(c.sliceSizeUsd, 0)}</td>
-                <td class="num">${c.routable ? `${Math.abs(c.buyImpactBps ?? 0).toFixed(1)} bps` : '<span class="text-rose">CLIFF</span>'}</td>
+                <td class="num">${c.routable ? fmtBpsBar(c.buyImpactBps) : '<span class="text-rose">N/A</span>'}</td>
                 <td class="num">${c.roundTripCostBps != null ? `${Math.abs(c.roundTripCostBps).toFixed(1)} bps` : '—'}</td>
                 <td class="num">${c.totalExecutionCostUsd != null ? fmtUsd(c.totalExecutionCostUsd, 2) : '—'}</td>
                 <td><span class="sig-pill ${c.routable ? (c.meetsImpactTarget ? 'sig-emerald' : 'sig-amber') : 'sig-rose'}">${esc(formatLadderStatus(c.savingsStatus))}</span></td>
@@ -1341,7 +1430,14 @@ async function loadStageExecute({ runSim = true, runAudit = true } = {}) {
 }
 
 async function runMainnetDryRun() {
+  clearSimulation('Requesting simulation…');
+  if (!orderInputsValid()) {
+    $('sim-receipt').textContent = 'Enter $5 to $250,000 with up to two decimals, and 5 to 2,500 bps in steps of 5.';
+    return;
+  }
   const reqSeq = ++state.simReqSeq;
+  const requestedAt = Date.now();
+  const requestedAsset = $('sim-token').value;
   const receipt = $('sim-receipt');
   const btn = $('btn-run-sim');
   if (btn) btn.disabled = true;
@@ -1364,12 +1460,16 @@ async function runMainnetDryRun() {
     });
     if (reqSeq !== state.simReqSeq) return;
     state.simReport = report;
+    state.simulationAt = requestedAt;
+    state.simulatedInput = requestedAsset;
+    if (state.walletPubkey) state.quoteExpiry = setTimeout(updateSignButtonState, Math.max(0, requestedAt + 30000 - Date.now()));
     renderSimulationReceipt(report);
     renderExecuteHero();
     updateSignButtonState();
   } catch (err) {
     if (reqSeq !== state.simReqSeq) return;
-    state.simReport = err.payload || null;
+    state.simReport = null;
+    updateSignButtonState();
     receipt.className = 'sim-receipt state-fail';
     receipt.innerHTML = `<div class="receipt-head"><span class="verdict-badge badge-rose">SIMULATION ERROR</span></div><div class="muted-meta">${esc(err.message)}</div>`;
     renderExecuteHero();
@@ -1393,7 +1493,7 @@ function renderExecuteHero() {
   const slipSub = $('exec-hero-slip-sub');
 
   const sym = sim?.token?.symbol || state.simToken;
-  const amtStr = fmtUsd(state.simAmountUsd, 0);
+  const amtStr = Number.isFinite(state.simAmountUsd) ? fmtUsd(state.simAmountUsd, 2) : '—';
   const passed = Boolean(sim?.simulation?.passed);
   const verdict = sim?.safetyVerdict || (passed ? 'SIMULATION_PASSED' : 'SIMULATION_WARNING');
 
@@ -1434,6 +1534,8 @@ function renderExecuteHero() {
     }
   }
 
+  if (!sim) { cuEl.textContent = '—'; cuSub.textContent = 'Run a simulation'; }
+  if (!audit) { gradeEl.textContent = '—'; slipSub.textContent = 'No current audit'; }
   const s = audit?.summary || null;
   if (gradeEl && slipSub && s) {
     const grade = s.executionGrade || 'N/A';
@@ -1448,10 +1550,10 @@ function renderExecuteHero() {
       ? passed
         ? `${amtStr} ${sym} unsigned swap verified on Solana Mainnet`
         : `${amtStr} ${sym} simulation flagged a warning`
-      : `Preparing ${amtStr} ${sym} mainnet dry-run`;
+      : `Simulation pending for ${amtStr} ${sym}`;
     const auditPart = s
       ? `Wallet ${shortAddr(state.auditAddress)} audited (${s.swapsAnalyzed || 0} mainnet swaps)`
-      : `Auditing live wallet execution`;
+      : `No wallet audit yet`;
     headline.textContent = `${simPart} · ${auditPart}.`;
   }
 }
@@ -1482,15 +1584,9 @@ function renderSimulationReceipt(report) {
   const bytesStr = report.transactionBytes ? `${Number(report.transactionBytes).toLocaleString('en-US')} B` : '—';
   const venueStr = report.quote?.venueSummary || 'Jupiter Aggregator';
 
-  const errInline =
-    !passed && (report.safetyDetail || report.simulation?.err)
-      ? `<div class="muted-meta mono" style="margin-top:8px;color:#fda4af;font-size:12px;word-break:break-word">${esc(
-          report.safetyDetail ||
-            (typeof report.simulation?.err === 'string'
-              ? report.simulation.err
-              : JSON.stringify(report.simulation?.err))
-        )}</div>`
-      : '';
+  const errInline = !passed
+    ? `<div class="muted-meta" role="status">${esc(report.safetyDetail || 'Simulation unavailable. Retry with a fresh quote.')}</div>`
+    : '';
 
   receipt.innerHTML = `
     <div class="receipt-head">
@@ -1521,7 +1617,7 @@ async function loadBlinkPreview() {
   const statusEl = $('blink-verify-status');
   box.innerHTML = '<div class="skel-row"></div>';
   if (statusEl) {
-    statusEl.textContent = 'Blink Action v2.1.3 · Live Unsigned Tx ✓';
+    statusEl.textContent = 'Blink preview · Not checked';
     statusEl.className = 'blink-status-pill mono';
   }
   try {
@@ -1568,11 +1664,14 @@ async function loadBlinkPreview() {
       });
     });
   } catch (err) {
+    if (reqSeq !== state.blinkReqSeq) return;
     box.innerHTML = `<div class="muted-meta">Blink preview unavailable: ${esc(err.message)}</div>`;
   }
 }
 
 async function verifyBlinkPostLive() {
+  if (!orderInputsValid()) return;
+  const reqSeq = state.blinkReqSeq;
   const statusEl = $('blink-verify-status');
   const btn = $('btn-verify-blink-post');
   if (btn) btn.disabled = true;
@@ -1590,20 +1689,25 @@ async function verifyBlinkPostLive() {
         body: JSON.stringify({ account })
       }
     );
+    if (reqSeq !== state.blinkReqSeq) return;
+    if (payload.type !== 'transaction' || typeof payload.transaction !== 'string' ||
+        atob(payload.transaction).length < 65) throw new Error('Invalid transaction');
     state.blinkPostReport = payload;
-    const txLen = payload.transaction ? Math.floor((payload.transaction.length * 3) / 4) : 0;
+    const txLen = atob(payload.transaction).length;
     if (statusEl) {
-      statusEl.textContent = `Blink Action v2.1.3 · POST Verified (${txLen.toLocaleString('en-US')} B tx) ✓`;
+      statusEl.textContent = `Blink v2.1.3 · Unsigned transaction (${txLen.toLocaleString('en-US')} B)`;
       statusEl.className = 'blink-status-pill mono is-verified';
     }
     if (state.drawerOpen) renderInspectorBody();
   } catch (err) {
+    if (reqSeq !== state.blinkReqSeq) return;
     if (statusEl) {
-      statusEl.textContent = `Blink POST error: ${err.message}`;
+      statusEl.textContent = /RATE_LIMITED|busy|429/.test(err.message)
+          ? 'Jupiter is busy. Retry in a moment.' : 'No unsigned transaction returned. Refresh the quote and retry.';
       statusEl.className = 'blink-status-pill mono is-error';
     }
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn && reqSeq === state.blinkReqSeq) btn.disabled = !orderInputsValid();
   }
 }
 
@@ -1612,7 +1716,13 @@ async function handleSignInPhantom() {
     await handleConnectWallet();
     return;
   }
-  if (!state.walletProvider || !state.simReport?.swapTransaction) return;
+  if (!canReviewQuote()) {
+    updateSignButtonState();
+    showNotice('Run a fresh simulation with this wallet and order.', 'error');
+    return;
+  }
+  state.signing = true;
+  updateSignButtonState();
   showNotice(
     'Unsigned Jupiter VersionedTransaction prepared for wallet review. Use Phantom/Solflare wallet prompt to inspect or cancel safely.',
     'info',
@@ -1630,6 +1740,9 @@ async function handleSignInPhantom() {
     }
   } catch (err) {
     showNotice(`Wallet signing cancelled or unsupported: ${err.message}`, 'info', 4000);
+  } finally {
+    state.signing = false;
+    updateSignButtonState();
   }
 }
 
@@ -1660,6 +1773,8 @@ async function runWalletAudit(address) {
   const reqSeq = ++state.auditReqSeq;
   state.auditAddress = String(address || DEFAULT_AUDIT_WALLET).trim();
   state.auditShowAll = false;
+  state.auditReport = null;
+  renderExecuteHero();
   const kpisEl = $('audit-kpis');
   const tbody = $('audit-tbody');
   kpisEl.innerHTML = '<div class="kpi-tile"><div class="skel-row"></div></div><div class="kpi-tile"><div class="skel-row"></div></div><div class="kpi-tile"><div class="skel-row"></div></div>';
@@ -1768,10 +1883,40 @@ function syncBacktestControlsUI() {
   });
 }
 
+function clearBacktest(message) {
+  state.backtestReqSeq++;
+  $('bt-headline').textContent = message;
+  $('bt-gap-badge').textContent = 'PAPER BACKTEST';
+  $('bt-gap-badge').className = 'verdict-badge';
+  $('leg-cohort-wrap').classList.add('hidden');
+  $('leg-live-name').textContent = 'Live pool';
+  state.btReport = null;
+  $('btn-csv-backtest').disabled = true;
+  for (const field of ['live-ret','live-sub','cohort-ret','cohort-sub','gap-val','oos-sub','dd-meta','range-pill','pools-count','trades-pill']) {
+    $('bt-' + field).textContent = '—';
+  }
+  $('bt-trades-body').textContent = '';
+  $('bt-pools-tbody').replaceChildren();
+  $('bt-equity-box').textContent = '';
+  $('bt-dd-box').textContent = '';
+  if (state.drawerOpen) renderInspectorBody();
+}
+
 async function loadStageBacktest() {
   state.backtestLoaded = true;
-  const reqSeq = ++state.backtestReqSeq;
+  clearBacktest('Loading price history…');
+  const reqSeq = state.backtestReqSeq;
   syncBacktestControlsUI();
+  const invalid = [...document.querySelectorAll('#bt-advanced-drawer input[type=number]')]
+    .find(input => !input.validity.valid || (input.id !== 'bt-lookback' && !input.value));
+  if (invalid) {
+    $('bt-headline').textContent = 'Check the highlighted strategy setting before running.';
+    $('bt-advanced-drawer').classList.remove('hidden');
+    $('btn-bt-params').setAttribute('aria-expanded', 'true');
+    invalid.focus();
+    invalid.reportValidity();
+    return;
+  }
 
   const params = new URLSearchParams({
     token: state.btToken,
@@ -1782,7 +1927,7 @@ async function loadStageBacktest() {
     entryZ: String(Number($('bt-entryz')?.value) || 1.35),
     exitZ: String(Number($('bt-exitz')?.value) || 0),
     stopLossBps: String(Number($('bt-stoploss')?.value) || 350),
-    feeBps: String(Number($('bt-fee')?.value) || 25),
+    feeBps: $('bt-fee').value,
     dynamicSlippage: $('bt-dynamic-slippage')?.checked ? 'true' : 'false'
   });
   const lb = $('bt-lookback')?.value;
@@ -1796,12 +1941,13 @@ async function loadStageBacktest() {
     if (reqSeq !== state.backtestReqSeq) return;
     state.btReport = report;
     renderBacktest(report);
+    $('btn-csv-backtest').disabled = !report.trades?.length;
   } catch (err) {
     if (reqSeq !== state.backtestReqSeq) return;
-    $('bt-headline').textContent = `Backtest failed: ${err.message}`;
-    $('bt-equity-box').innerHTML = `<div class="empty-note">CoinGecko Onchain OHLCV request paused (${esc(err.message)}). Wait a few seconds and click <strong>Run</strong> to retry.</div>`;
+    clearBacktest(`Backtest failed. ${err.message}`);
+    $('bt-equity-box').innerHTML = `<div class="empty-note">Use <strong>Run</strong> to retry when price history is available.</div>`;
     const poolsBody = $('bt-pools-tbody');
-    if (poolsBody) poolsBody.innerHTML = '<tr><td colspan="6" class="text-muted">Historical pool cohort unavailable during upstream rate limit — click Run to retry.</td></tr>';
+    if (poolsBody) poolsBody.innerHTML = '<tr><td colspan="6" class="text-muted">No pool comparison available.</td></tr>';
   }
   if (state.drawerOpen) renderInspectorBody();
 }
@@ -1818,7 +1964,7 @@ function renderBacktest(report) {
   // Single crisp status pill + concise 1-line headline (no pill soup or duplicated numbers)
   const gapBadge = $('bt-gap-badge');
   if (gapBadge) {
-    gapBadge.textContent = isCohort ? 'SURVIVORSHIP BIAS GAP' : 'LIVE-ONLY BACKTEST';
+    gapBadge.textContent = isCohort ? 'RETURN GAP' : 'LIVE-ONLY BACKTEST';
     gapBadge.className = `verdict-badge ${isCohort ? 'badge-rose' : 'badge-emerald'}`;
   }
 
@@ -1833,16 +1979,12 @@ function renderBacktest(report) {
         ? `${depletedSyms[0]} and ${depletedSyms[1]}`
         : depletedSyms[0] || 'depleted Solana pools';
 
-  if (isCohort) {
-    $('bt-headline').textContent =
-      gapVal > 10
-        ? `Live-only ${sym} hides severe dead-pool decay across ${depList}.`
-        : `Comparing live-only ${sym} against real depleted pools (${depList}).`;
-  } else {
-    $('bt-headline').textContent = `Live-only ${sym} ${report.parameters?.days || state.btDays}d run — switch to Compare Cohort to expose dead-pool decay.`;
-  }
+  const days = report.parameters?.days || state.btDays;
+  const detail = cc.mode === 'live-only' ? 'Single pool selected.' : 'No other pool had enough comparable history.';
+  $('bt-headline').textContent = isCohort
+    ? `${sym} over ${days}d compared with an equal-weight mix of ${sym}, ${depList}.`
+    : `Live-only ${sym} ${days}d. ${detail}`;
 
-  // Hero metrics with strictly aligned sublabels
   const liveRetEl = $('bt-live-ret');
   liveRetEl.className = `metric-value mono ${(m.totalReturnPct ?? 0) >= 0 ? 'text-emerald' : 'text-rose'}`;
   animateNumber(liveRetEl, Number(m.totalReturnPct ?? 0), (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`);
@@ -1853,16 +1995,16 @@ function renderBacktest(report) {
 
   const cohortRetEl = $('bt-cohort-ret');
   cohortRetEl.className = `metric-value mono ${(sf.totalReturnPct ?? 0) >= 0 ? 'text-emerald' : 'text-rose'}`;
-  animateNumber(cohortRetEl, Number(sf.totalReturnPct ?? 0), (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`);
+  animateNumber(cohortRetEl, isCohort ? Number(sf.totalReturnPct) : NaN, (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`);
   const cohortPoolCount = cc.totalCohortPools || 1;
-  $('bt-cohort-sub').textContent = `${cohortPoolCount} Real Pool${cohortPoolCount === 1 ? '' : 's'} · Max DD -${Number(sf.maxDrawdownPct ?? 0).toFixed(1)}%`;
+  $('bt-cohort-sub').textContent = !isCohort ? 'No comparison' : `${cohortPoolCount} pool${cohortPoolCount === 1 ? '' : 's'} · Max DD -${Number(sf.maxDrawdownPct ?? 0).toFixed(1)}%`;
 
   const gapEl = $('bt-gap-val');
   gapEl.className = `metric-value mono ${isCohort ? 'text-rose' : 'text-muted'}`;
-  animateNumber(gapEl, gapVal, (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`);
+  animateNumber(gapEl, isCohort ? gapVal : NaN, (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} pp`);
   const avgSlipBps = Math.round(Number(sf.avgDynamicSlippageBps ?? m.avgDynamicSlippageBps ?? 0));
   $('bt-oos-sub').textContent = isCohort
-    ? `Live vs ${cc.totalCohortPools || 4}-Pool Cohort · avg ${avgSlipBps.toLocaleString('en-US')} bps ${m.dynamicSlippageEnabled ? 'dyn.' : 'flat'}`
+    ? `Live vs ${cohortPoolCount}-pool mix · avg ${avgSlipBps.toLocaleString('en-US')} bps ${m.dynamicSlippageEnabled ? 'dyn.' : 'flat'}`
     : `Single-pool baseline · avg ${avgSlipBps.toLocaleString('en-US')} bps ${m.dynamicSlippageEnabled ? 'dyn.' : 'flat'}`;
 
   // Legend & chart headers
@@ -1870,8 +2012,8 @@ function renderBacktest(report) {
   const cohortNameEl = $('leg-cohort-name');
   if (cohortNameEl) {
     cohortNameEl.textContent = depletedSyms.length
-      ? `Survivorship-Free Cohort (Live + ${depletedSyms.join(', ')})`
-      : 'Survivorship-Free Cohort (Live + Depleted Pools)';
+      ? `Selected pool mix (Live + ${depletedSyms.join(', ')})`
+      : 'Selected pool mix (Live + Depleted Pools)';
   }
   $('leg-cohort-wrap').classList.toggle('hidden', !isCohort);
   const startDay = String(report.provenance?.firstCandleUtc || '').slice(0, 10);
@@ -1896,7 +2038,9 @@ function renderEquityAndDrawdownSvgs(report, isCohort) {
   }
 
   // W=1280 matches desktop container width so rendered height stays ~238px (equity) + ~104px (drawdown) unclipped above fold
-  const W = 1280;
+  const W = Math.min(1280, Math.max(600, eqBox.clientWidth - 18));
+  eqBox.style.setProperty('--curve-width', W + 'px');
+  ddBox.style.setProperty('--curve-width', W + 'px');
   const H = 238;
   const pad = { left: 76, right: 24, top: 28, bottom: 30 };
   const plotW = W - pad.left - pad.right;
@@ -1918,7 +2062,7 @@ function renderEquityAndDrawdownSvgs(report, isCohort) {
   const xOf = (i) => pad.left + (i / Math.max(1, n - 1)) * plotW;
   const yOf = (v) => pad.top + plotH - ((v - minY) / spanY) * plotH;
 
-  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Live-Only vs Survivorship-Free Cohort Equity Curve">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Live-Only vs Selected pool mix Equity Curve">`;
 
   // Clean round dollar horizontal gridlines (e.g. $3k, $6k, $9k, $12k, $15k)
   eqAxis.ticks.forEach((val) => {
@@ -1934,15 +2078,15 @@ function renderEquityAndDrawdownSvgs(report, isCohort) {
     const sx = xOf(splitIdx);
     svg += `<rect x="${sx.toFixed(1)}" y="${pad.top}" width="${(W - pad.right - sx).toFixed(1)}" height="${plotH}" fill="rgba(56,189,248,0.04)" />`;
     svg += `<line x1="${sx.toFixed(1)}" y1="${pad.top}" x2="${sx.toFixed(1)}" y2="${pad.top + plotH}" stroke="#38bdf8" stroke-opacity="0.55" stroke-dasharray="4 4" stroke-width="1.2" />`;
-    svg += `<text x="${(sx - 8).toFixed(1)}" y="18" text-anchor="end" fill="#94a3b8" font-size="12.5" font-weight="600" font-family="var(--font-mono)">← IN-SAMPLE (70%)</text>`;
-    svg += `<text x="${(sx + 8).toFixed(1)}" y="18" text-anchor="start" fill="#7dd3fc" font-size="12.5" font-weight="600" font-family="var(--font-mono)">OUT-OF-SAMPLE (30%) →</text>`;
+    svg += `<text x="${(sx - 8).toFixed(1)}" y="18" text-anchor="end" fill="#94a3b8" font-size="12.5" font-weight="600" font-family="var(--font-mono)">In sample 70%</text>`;
+    svg += `<text x="${(sx + 8).toFixed(1)}" y="18" text-anchor="start" fill="#7dd3fc" font-size="12.5" font-weight="600" font-family="var(--font-mono)">Out of sample 30%</text>`;
   }
 
   // Benchmark dashed line
   const bhPath = liveCurve.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(p.benchmarkUsd).toFixed(1)}`).join(' ');
   svg += `<path d="${bhPath}" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 4" />`;
 
-  // Survivorship-Free Cohort line (rose)
+  // Selected pool mix line (rose)
   if (cohortCurve.length >= 2) {
     const cohPath = cohortCurve.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(p.equityUsd).toFixed(1)}`).join(' ');
     svg += `<path d="${cohPath}" fill="none" stroke="#f43f5e" stroke-width="2.4" class="svg-draw-line" />`;
@@ -2287,6 +2431,7 @@ function bindEvents() {
       loadStageSlicer();
     });
   });
+  $('slicer-mint-input')?.addEventListener('input', () => clearSlicePlan('Token changed. Analyze to refresh this plan.'));
   $('slicer-mint-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const mint = $('slicer-mint-input')?.value.trim();
@@ -2295,7 +2440,8 @@ function bindEvents() {
     loadStageSlicer();
   });
   $('slicer-size-range')?.addEventListener('input', (e) => {
-    state.slicerSizeUsd = Number(e.target.value) || 5000;
+    state.slicerSizeUsd = Number(e.target.value);
+    clearSlicePlan('Size changed. Analyze to refresh this plan.');
     $('slicer-size-readout').textContent = `$${Math.round(state.slicerSizeUsd).toLocaleString('en-US')}`;
     document.querySelectorAll('#slicer-size-chips .seg-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.size) === state.slicerSizeUsd));
   });
@@ -2318,7 +2464,10 @@ function bindEvents() {
   });
   $('btn-slicer-handoff')?.addEventListener('click', () => {
     const rec = state.slicerReport?.recommended;
-    handoffToExecute(state.slicerReport?.token?.symbol || state.slicerToken, rec?.sliceSizeUsd || 250);
+    if (!rec?.meetsImpactTarget) return;
+    const asset = state.slicerReport.token;
+    const target = [...$('sim-token').options].find(opt => opt.value === asset?.symbol)?.value || asset?.mint || state.slicerToken;
+    handoffToExecute(target, state.slicerReport.schedule?.[0]?.sizeUsd ?? rec.sliceSizeUsd);
   });
   $('btn-csv-stress')?.addEventListener('click', () => {
     const curve = state.stressReport?.curve || [];
@@ -2337,24 +2486,28 @@ function bindEvents() {
   });
 
   // Stage 3 controls
-  $('sim-token')?.addEventListener('change', (e) => {
-    state.simToken = e.target.value;
-    updateBlinkUrlDisplay();
-  });
-  $('sim-amount')?.addEventListener('change', (e) => {
-    state.simAmountUsd = Math.max(5, Number(e.target.value) || 250);
-    updateBlinkUrlDisplay();
-  });
-  $('sim-slippage')?.addEventListener('change', (e) => {
-    state.simSlippageBps = Math.max(5, Number(e.target.value) || 50);
-  });
-  $('btn-run-sim')?.addEventListener('click', () => {
+  function readOrder() {
     state.simToken = $('sim-token').value;
-    state.simAmountUsd = Math.max(5, Number($('sim-amount').value) || 250);
-    state.simSlippageBps = Math.max(5, Number($('sim-slippage').value) || 50);
+    state.simAmountUsd = $('sim-amount').valueAsNumber;
+    state.simSlippageBps = $('sim-slippage').valueAsNumber;
+    clearSimulation(orderInputsValid() ? 'Order changed. Run a fresh simulation.' :
+      'Enter a valid amount and slippage before simulating.');
+    if (orderInputsValid()) updateBlinkUrlDisplay();
+    else $('blink-url-display').textContent = 'Check the order details.';
+  }
+  $('sim-token').addEventListener('change', readOrder);
+  $('sim-amount').addEventListener('input', readOrder);
+  $('sim-slippage').addEventListener('input', readOrder);
+  $('btn-run-sim')?.addEventListener('click', () => {
+    readOrder();
+    if (!orderInputsValid()) {
+      showNotice('Use $5 to $250,000 with at most two decimals and 5 to 2,500 bps in steps of 5.', 'error');
+      return;
+    }
     runMainnetDryRun();
     loadBlinkPreview();
   });
+
   $('btn-sign-phantom')?.addEventListener('click', handleSignInPhantom);
   $('btn-copy-blink')?.addEventListener('click', async () => {
     try {
@@ -2415,6 +2568,9 @@ function bindEvents() {
       loadStageBacktest();
     });
   });
+  $('bt-advanced-drawer').addEventListener('input', () => {
+    clearBacktest('Settings changed. Select Run to recalculate.');
+  });
   $('btn-bt-params')?.addEventListener('click', () => {
     const drawer = $('bt-advanced-drawer');
     const isHidden = drawer.classList.toggle('hidden');
@@ -2434,9 +2590,16 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  window.addEventListener('hashchange', () => {
+    const stage = location.hash.slice(1);
+    if (['radar', 'slicer', 'execute', 'backtest'].includes(stage)) setActiveStage(stage);
+  });
   refreshScrollCues();
   await loadHealth();
-  await loadStageRadar();
+  if (!state.radarLoaded && state.activeStage === 'radar') {
+    const stage = location.hash.slice(1);
+    setActiveStage(['slicer', 'execute', 'backtest'].includes(stage) ? stage : 'radar');
+  }
 }
 
 init();

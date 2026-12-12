@@ -38,18 +38,14 @@ export function normalizePoolsForMint(rawPayload, targetMint) {
     const isTargetBase = baseId === targetId;
     const isTargetQuote = quoteId === targetId;
 
-    const spotPriceUsd = isTargetBase
-      ? Number(a.base_token_price_usd)
-      : isTargetQuote
-        ? Number(a.quote_token_price_usd)
-        : Number(a.base_token_price_usd);
-
+    if (!isTargetBase && !isTargetQuote) continue;
+    const spotPriceUsd = Number(isTargetBase ? a.base_token_price_usd : a.quote_token_price_usd);
     const reserveUsd = Number(a.reserve_in_usd || 0);
     const volume24hUsd = Number(a.volume_usd?.h24 || 0);
     const tx24h = a.transactions?.h24 || {};
-    const buys24h = Number(tx24h.buys || 0);
-    const sells24h = Number(tx24h.sells || 0);
-    const priceChange24hPct = a.price_change_percentage?.h24 != null ? Number(a.price_change_percentage.h24) : null;
+    const buys24h = Number((isTargetBase ? tx24h.buys : tx24h.sells) || 0);
+    const sells24h = Number((isTargetBase ? tx24h.sells : tx24h.buys) || 0);
+    const priceChange24hPct = isTargetBase && a.price_change_percentage?.h24 != null ? Number(a.price_change_percentage.h24) : null;
 
     if (!Number.isFinite(spotPriceUsd) || spotPriceUsd <= 0) continue;
 
@@ -79,6 +75,8 @@ export function computeHourlyVolatilityFromOhlcv(ohlcvRaw) {
     return { hourlyVolBps: null, annualizedVolPct: null, vwapUsd: null, candleCount: 0, candles: [] };
   }
   const candles = list
+    .filter(row => Array.isArray(row) && Number.isSafeInteger(Number(row[0])) &&
+      Number(row[0]) > 0 && Number(row[0]) < 8640000000000)
     .map(([ts, o, h, l, c, v]) => ({
       ts: Number(ts),
       iso: new Date(Number(ts) * 1000).toISOString(),
@@ -382,6 +380,7 @@ export async function analyzeSpreadMatrix({
   if (ctx.primaryPool?.address) {
     try {
       const ohlcvRes = await getOnchainPoolOhlcv(ctx.primaryPool.address, {
+        token: ctx.primaryPool.isTargetBase ? 'base' : 'quote',
         timeframe: 'hour',
         aggregate: 1,
         limit: 24

@@ -279,7 +279,7 @@ await test('Live TWAP Slicer: computeTwapSlicePlan(DRIFT, $5000) resolves liquid
   assert.ok(csv.includes('DRIFT'));
 });
 
-await test('Live Execution: simulateSafeSwapSlice(JUP, $250) builds real Jupiter tx & passes Mainnet simulateTransaction (₩0)', async () => {
+await test('Live Execution: simulateSafeSwapSlice(JUP, $250) builds real Jupiter tx & passes Mainnet simulateTransaction (KRW 0)', async () => {
   const sim = await simulateSafeSwapSlice({ token: 'JUP', amountUsd: 250, slippageBps: 50 });
   assert.equal(sim.ok, true);
   assert.ok(typeof sim.swapTransaction === 'string' && sim.swapTransaction.length > 200, 'Missing base64 swapTransaction');
@@ -457,7 +457,7 @@ await test('P0 Audit: zero root node_modules, zero leaked keys/emails/paths, zer
   ]);
   const forbiddenPatterns = [
     new RegExp('CG-[A-Za-z0-9]{16,}'),
-    new RegExp('C:\\\\' + 'Users\\\\', 'i'),
+    new RegExp('[a-z]:' + '[\\\\/]Users[\\\\/]', 'i'),
     new RegExp('Keypair\\.' + 'fromSecretKey'),
     new RegExp('[a-zA-Z0-9._%+-]+@(gmail|naver|daum|outlook|hotmail)\\.com', 'i')
   ];

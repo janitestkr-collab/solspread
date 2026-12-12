@@ -393,6 +393,7 @@ export async function scanPerpBasisCarry({
       coingeckoDerivativesList: derivRes.meta?.endpoint || null,
       coingeckoExchanges: derivRes.meta?.exchangeEndpoints || {},
       exchangesLoaded: derivRes.meta?.exchangesLoaded || [],
+      staleExchanges: derivRes.meta?.staleExchanges || [],
       tier: derivRes.meta?.tier || null,
       jupiterEndpoint: CONFIG.jupiterQuoteUrl
     },

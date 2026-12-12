@@ -4,6 +4,7 @@ import {
   getOnchainMegafilterPools,
   getOnchainPoolOhlcv,
   getOnchainPoolTrades,
+  tradeSide,
   getOnchainTokensMulti,
   getOnchainTokenTopTraders,
   getSimpleTokenPriceByMint
@@ -13,7 +14,7 @@ import { computeHourlyVolatilityFromOhlcv, resolveTokenContext, roundNum } from 
 import { scanRwaOpportunities } from './rwa-scanner.mjs';
 import { scanPerpBasisCarry } from './perp-basis.mjs';
 
-export function computeOrderFlowImbalance(tradesPayload) {
+export function computeOrderFlowImbalance(tradesPayload, isTargetBase = true) {
   const rows = Array.isArray(tradesPayload?.data) ? tradesPayload.data : [];
   let buyVolumeUsd = 0;
   let sellVolumeUsd = 0;
@@ -26,7 +27,8 @@ export function computeOrderFlowImbalance(tradesPayload) {
     const a = item?.attributes || {};
     const vol = Number(a.volume_in_usd || 0);
     if (!Number.isFinite(vol) || vol <= 0) continue;
-    const kind = a.kind === 'sell' ? 'sell' : 'buy';
+    const kind = tradeSide(a.kind, isTargetBase);
+    if (!kind) continue;
     if (kind === 'buy') {
       buyVolumeUsd += vol;
       buyCount += 1;
@@ -80,16 +82,16 @@ export async function analyzeMicrostructure({ token = 'JUP', poolAddress = null 
   }
 
   const [ohlcvRes, tradesRes, topTradersRes] = await Promise.all([
-    getOnchainPoolOhlcv(chosenPool.address, { timeframe: 'hour', aggregate: 1, limit: 24 }),
+    getOnchainPoolOhlcv(chosenPool.address, { token: chosenPool.isTargetBase ? 'base' : 'quote', timeframe: 'hour', aggregate: 1, limit: 24 }),
     getOnchainPoolTrades(chosenPool.address, 10),
-    getOnchainTokenTopTraders(ctx.token.mint, chosenPool.address).catch(() => ({
+    getOnchainTokenTopTraders(ctx.token.mint, chosenPool.address, chosenPool.isTargetBase).catch(() => ({
       traders: [],
       meta: null
     }))
   ]);
 
   const vol = computeHourlyVolatilityFromOhlcv(ohlcvRes.data);
-  const flow = computeOrderFlowImbalance(tradesRes.data);
+  const flow = computeOrderFlowImbalance(tradesRes.data, chosenPool.isTargetBase);
   const spotUsd = chosenPool.spotPriceUsd;
   const vwapDivergenceBps =
     vol.vwapUsd && spotUsd ? ((spotUsd - vol.vwapUsd) / vol.vwapUsd) * 10000 : null;
